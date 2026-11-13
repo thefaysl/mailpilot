@@ -1,0 +1,69 @@
+import Database from 'better-sqlite3'
+
+export interface Migration {
+  version: number
+  sql: string
+}
+
+// Append only. Never edit a shipped migration; add a new one.
+export const MIGRATIONS: Migration[] = [
+  {
+    version: 1,
+    sql: `
+      CREATE TABLE local_preferences (
+        key        TEXT PRIMARY KEY,
+        value_json TEXT NOT NULL,
+        updated_at TEXT NOT NULL
+      ) STRICT;
+    `,
+  },
+]
+
+export function schemaVersion(db: Database.Database): number {
+  return db.pragma('user_version', { simple: true }) as number
+}
+
+/**
+ * Applies pending migrations in order, each in its own transaction with the
+ * version bump. A failing migration rolls back and throws; data is never reset.
+ */
+export function migrate(db: Database.Database, migrations: Migration[] = MIGRATIONS): number {
+  migrations.forEach((m, i) => {
+    if (!Number.isInteger(m.version) || m.version !== i + 1) {
+      throw new Error(`Migrations must be numbered 1..n in order; got ${m.version} at index ${i}`)
+    }
+  })
+  const current = schemaVersion(db)
+  if (current > migrations.length) {
+    throw new Error(`Database schema v${current} is newer than this app (v${migrations.length})`)
+  }
+  for (const m of migrations.slice(current)) {
+    db.transaction(() => {
+      db.exec(m.sql)
+      db.pragma(`user_version = ${m.version}`)
+    })()
+  }
+  return schemaVersion(db)
+}
+
+/** Proves FTS5 is compiled in by indexing and matching a row in a temp table. */
+export function hasFts5(db: Database.Database): boolean {
+  try {
+    db.exec(`CREATE VIRTUAL TABLE temp.fts5_probe USING fts5(body);
+             INSERT INTO temp.fts5_probe(body) VALUES ('hello mailpilot');`)
+    const row = db.prepare(`SELECT count(*) AS n FROM fts5_probe WHERE fts5_probe MATCH 'mailpilot'`).get() as { n: number }
+    return row.n === 1
+  } catch {
+    return false
+  } finally {
+    db.exec('DROP TABLE IF EXISTS temp.fts5_probe')
+  }
+}
+
+export function openDatabase(file: string): Database.Database {
+  const db = new Database(file)
+  db.pragma('journal_mode = WAL')
+  db.pragma('foreign_keys = ON')
+  migrate(db)
+  return db
+}

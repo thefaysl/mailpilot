@@ -18,7 +18,7 @@ export const GOOGLE_ENDPOINTS: OAuthEndpoints = {
 // gmail.readonly is requested now so P2b can read without a second consent.
 export const GMAIL_SCOPES = ['openid', 'email', 'https://www.googleapis.com/auth/gmail.readonly']
 
-export type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body: string }) => Promise<{
+export type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<{
   ok: boolean
   status: number
   json(): Promise<unknown>

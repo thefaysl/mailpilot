@@ -25,7 +25,7 @@ test.afterAll(async () => {
 test('packaged app runs SQLite migrations and FTS5 through IPC', async () => {
   const info = await page.evaluate(() => window.mailpilot.getInfo())
   expect(info.fts5).toBe(true)
-  expect(info.schemaVersion).toBe(2)
+  expect(info.schemaVersion).toBe(3)
   await expect(page.getByTestId('fts5')).toHaveText('FTS5 available')
   expect(existsSync(join(userData, 'mailpilot.db'))).toBe(true)
 })
@@ -39,7 +39,7 @@ test('renderer has no Node or Electron access', async () => {
   expect(globals).toEqual({
     require: 'undefined',
     process: 'undefined',
-    apiKeys: ['getInfo', 'listAccounts', 'checkAccounts', 'connectGmail', 'disconnectAccount'],
+    apiKeys: ['getInfo', 'listAccounts', 'checkAccounts', 'connectGmail', 'disconnectAccount', 'syncMail', 'listLabels', 'listMessages', 'openMessage'],
   })
 })
 

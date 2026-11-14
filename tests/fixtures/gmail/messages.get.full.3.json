@@ -1,0 +1,98 @@
+{
+  "status": 200,
+  "body": {
+    "id": "18f0000000000003",
+    "threadId": "18f0000000000003",
+    "labelIds": [
+      "CATEGORY_PROMOTIONS",
+      "UNREAD",
+      "INBOX"
+    ],
+    "snippet": "Snippet 3",
+    "payload": {
+      "partId": "",
+      "mimeType": "multipart/alternative",
+      "filename": "",
+      "headers": [
+        {
+          "name": "To",
+          "value": "Person 2 <person2@example.com>"
+        },
+        {
+          "name": "Subject",
+          "value": "Subject 3"
+        },
+        {
+          "name": "From",
+          "value": "Person 5 <person5@example.com>"
+        },
+        {
+          "name": "MIME-Version",
+          "value": "1.0"
+        },
+        {
+          "name": "List-Unsubscribe",
+          "value": "<https://example.com/unsubscribe>"
+        },
+        {
+          "name": "Content-Type",
+          "value": "multipart/alternative; boundary=\"b\""
+        },
+        {
+          "name": "Message-ID",
+          "value": "<m3@example.com>"
+        },
+        {
+          "name": "Date",
+          "value": "Thu, 01 Oct 2026 08:03:00 +0000"
+        }
+      ],
+      "body": {
+        "size": 0
+      },
+      "parts": [
+        {
+          "partId": "0",
+          "mimeType": "text/plain",
+          "filename": "",
+          "headers": [
+            {
+              "name": "Content-Type",
+              "value": "text/plain; charset=utf-8"
+            },
+            {
+              "name": "Content-transfer-encoding",
+              "value": "quoted-printable"
+            }
+          ],
+          "body": {
+            "size": 6,
+            "data": "Qm9keSA1"
+          }
+        },
+        {
+          "partId": "1",
+          "mimeType": "text/html",
+          "filename": "",
+          "headers": [
+            {
+              "name": "Content-Type",
+              "value": "text/html; charset=utf-8"
+            },
+            {
+              "name": "Content-transfer-encoding",
+              "value": "quoted-printable"
+            }
+          ],
+          "body": {
+            "size": 13,
+            "data": "PHA-Qm9keSA2PC9wPg"
+          }
+        }
+      ]
+    },
+    "sizeEstimate": 29891,
+    "historyId": "100220",
+    "internalDate": "1790812980000"
+  }
+}

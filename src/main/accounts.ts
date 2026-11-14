@@ -178,6 +178,13 @@ export class AccountService {
     }
   }
 
+  /** Forgets the cached access token (e.g. after a 401) so the next accessToken() call refreshes. */
+  invalidateAccessToken(id: string): void {
+    const ref = this.row(id).credential_ref
+    const raw = this.d.vault.get(ref)
+    if (raw) this.d.vault.put(ref, JSON.stringify({ ...(JSON.parse(raw) as Tokens), expiresAt: 0 }))
+  }
+
   /** Checks every connected account. Network failures leave the status unchanged (offline is not expired). */
   async check(): Promise<AccountSummary[]> {
     for (const a of this.list()) {

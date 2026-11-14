@@ -3,6 +3,7 @@ export const IPC = {
   listAccounts: 'accounts:list',
   checkAccounts: 'accounts:check',
   connectGmail: 'accounts:connectGmail',
+  connectImap: 'accounts:connectImap',
   disconnectAccount: 'accounts:disconnect',
   syncMail: 'mail:sync',
   listLabels: 'mail:listLabels',
@@ -22,9 +23,21 @@ export interface AppInfo {
 
 export type AccountStatus = 'connected' | 'auth_expired'
 
+export type ProviderType = 'gmail' | 'imap'
+
+/** IMAP account form. Always implicit TLS (e.g. port 993); there is no plaintext option. */
+export interface ImapSettings {
+  email: string
+  host: string
+  port: number
+  /** Empty means the email address. */
+  username: string
+  password: string
+}
+
 export interface AccountSummary {
   id: string
-  provider: 'gmail'
+  provider: ProviderType
   email: string
   status: AccountStatus
 }
@@ -37,11 +50,12 @@ export type ConnectError =
   | 'access_denied'
   | 'timeout'
   | 'network'
+  | 'auth_failed'
   | 'failed'
 
 export type ConnectResult =
   | { ok: true; account: AccountSummary }
-  | { ok: false; error: ConnectError; /** Sanitized OAuth error code, e.g. `invalid_request`. */ detail?: string }
+  | { ok: false; error: ConnectError; /** Sanitized error code, e.g. `invalid_request` or `tls`. */ detail?: string }
 
 export interface LabelSummary {
   id: string
@@ -80,6 +94,8 @@ export interface MailpilotApi {
   checkAccounts(): Promise<AccountSummary[]>
   /** Opens Google sign-in in the system browser. A new call cancels a pending one. */
   connectGmail(): Promise<ConnectResult>
+  /** Verifies an IMAP login and saves the server and login to the vault. */
+  connectImap(settings: ImapSettings): Promise<ConnectResult>
   disconnectAccount(id: string): Promise<void>
   /** Syncs every connected account; resolves when done. */
   syncMail(): Promise<SyncStatus[]>

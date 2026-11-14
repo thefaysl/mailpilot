@@ -102,6 +102,22 @@ void app.whenReady().then(() => {
   ipcMain.handle(IPC.checkAccounts, makeHandler(IPC.checkAccounts, z.undefined(), entryUrl, () => accounts.check()))
   ipcMain.handle(IPC.connectGmail, makeHandler(IPC.connectGmail, z.undefined(), entryUrl, () => accounts.connectGmail()))
   ipcMain.handle(
+    IPC.connectImap,
+    makeHandler(
+      IPC.connectImap,
+      z.strictObject({
+        email: z.email().max(254),
+        // A DNS name or IPv4 address; never a URL, so no scheme can be smuggled in.
+        host: z.string().max(253).regex(/^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$/i),
+        port: z.int().min(1).max(65535),
+        username: z.string().max(254),
+        password: z.string().min(1).max(256),
+      }),
+      entryUrl,
+      (p) => accounts.connectImap(p),
+    ),
+  )
+  ipcMain.handle(
     IPC.disconnectAccount,
     makeHandler(IPC.disconnectAccount, accountId, entryUrl, (id) => accounts.disconnect(id)),
   )

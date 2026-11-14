@@ -58,6 +58,7 @@ export class MailService {
     return Promise.all(
       this.accounts
         .list()
+        .filter((a) => a.provider === 'gmail') // ponytail: IMAP sync lands later in P3a
         .map((a) => (a.status === 'auth_expired' ? Promise.resolve<SyncStatus>({ accountId: a.id, state: 'auth_expired' }) : this.syncOne(a.id))),
     )
   }

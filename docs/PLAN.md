@@ -36,7 +36,7 @@ Consequences:
 - Google Cloud project, Gmail API enabled, OAuth consent screen in Testing, owner added as test user,
   "Desktop app" OAuth client (loopback redirect).
 - Microsoft Entra app registration (public client, personal + work accounts) — needed by P5, can wait.
-- iCloud app-specific password — needed by P3.
+- An IMAP account with IMAP access on (owner: Zoho Mail; app-specific password if 2FA) — needed by P3a.
 - Done when: client IDs (not secrets) are recorded in `.env.local` (git-ignored) and the consent screen loads.
 
 ### P1 — Walking skeleton + packaging proof
@@ -60,11 +60,18 @@ Accept: fixture replay — restart resumes without duplicates; expired history t
 sanitizer passes an XSS corpus (scripts, event handlers, forms, iframes, `javascript:` links, CSS url()); remote
 image URLs not requested.
 
-### P3 — IMAP read (iCloud) + shared contract + unified inbox
-IMAP read-only with TLS, UIDVALIDITY/UID, IDLE with polling fallback. **Now** extract the provider contract from two
-real shapes (Gmail labels vs IMAP mailboxes). Unified inbox read path with source-account badges and filters.
-Accept: Gmail and IMAP adapters pass one shared contract test suite; UIDVALIDITY reset test against a local IMAP
-test server; merged inbox ordering + per-account filter tests; provider-ID collision across accounts test.
+### P3a — IMAP read (generic IMAP; owner tests with Zoho Mail)
+Split from P3 (2026-11-14) to keep reviews small; iCloud dropped as the test provider at the owner's request.
+IMAP read-only with TLS only, UIDVALIDITY/UID, IDLE with polling fallback; account form (server, port, username,
+password) verified by a login before saving. Types written from recorded (scrubbed) IMAP fixtures.
+Accept: UIDVALIDITY reset test against a local IMAP test server (in-repo fake over TLS); untrusted certificate and
+plaintext refused; bodies sanitized as in P2b.
+
+### P3b — Shared contract + unified inbox
+**Now** extract the provider contract from two real shapes (Gmail labels vs IMAP mailboxes). Unified inbox read path
+with source-account badges and filters.
+Accept: Gmail and IMAP adapters pass one shared contract test suite; merged inbox ordering + per-account filter
+tests; provider-ID collision across accounts test.
 
 ### P4 — Write operations (Gmail + IMAP/SMTP)
 Outbox state machine (draft → queued → sending → sent | failed | unknown), send/reply/forward, read/star/
@@ -88,6 +95,6 @@ Before distributing: the Google Desktop client secret is baked into personal bui
 Developer ID signing, hardened runtime, notarization, Google verification/CASA, Microsoft publisher verification.
 
 ## Known open items
-- Local IMAP test server for P3: no Docker/Java on this Mac yet → pick a Node-based fake or install one in P3.
+- Local IMAP test server: decided in P3a — an in-repo Node fake over TLS (`tests/unit/fake-imap.ts`); no Docker/Java here.
 - Electron fuses: left at defaults so Playwright can drive the packaged app; tighten in P7.
 - Unsigned rebuilds may trigger Keychain access prompts in P2a; ad-hoc signing with a stable identifier mitigates.

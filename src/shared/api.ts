@@ -49,6 +49,14 @@ export interface LabelSummary {
   name: string
 }
 
+/** What the message list shows. `accountId: null` means every account: the unified inbox. */
+export interface MessageQuery {
+  accountId: string | null
+  labelId: string
+  unreadOnly: boolean
+  starredOnly: boolean
+}
+
 export interface MessageSummary {
   accountId: string
   id: string
@@ -103,7 +111,8 @@ export interface MailpilotApi {
   /** Syncs every connected account; resolves when done. */
   syncMail(): Promise<SyncStatus[]>
   listLabels(accountId: string): Promise<LabelSummary[]>
-  listMessages(accountId: string, labelId: string): Promise<MessageSummary[]>
+  /** Newest first across the chosen account, or across all accounts when `accountId` is null. */
+  listMessages(query: MessageQuery): Promise<MessageSummary[]>
   /** Fetches and sanitizes the body on first open (cached afterwards). */
   openMessage(accountId: string, messageId: string): Promise<OpenMessageResult>
   /** Changes a message at Gmail; the local copy changes only after Gmail confirms. */

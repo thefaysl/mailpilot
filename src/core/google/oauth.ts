@@ -77,8 +77,9 @@ export function authorizationUrl(p: {
     code_challenge: p.codeChallenge,
     code_challenge_method: 'S256',
     access_type: 'offline',
-    // Forces a refresh token on every consent, including reconnects.
-    prompt: 'consent',
+    // select_account: always show Google's account chooser, so a second (or seventh) Gmail account can be added.
+    // consent: forces a refresh token on every consent, including reconnects.
+    prompt: 'select_account consent',
   }).toString()
   return url.href
 }

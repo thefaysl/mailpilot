@@ -25,7 +25,7 @@ test.afterAll(async () => {
 test('packaged app runs SQLite migrations and FTS5 through IPC', async () => {
   const info = await page.evaluate(() => window.mailpilot.getInfo())
   expect(info.fts5).toBe(true)
-  expect(info.schemaVersion).toBe(1)
+  expect(info.schemaVersion).toBe(2)
   await expect(page.getByTestId('fts5')).toHaveText('FTS5 available')
   expect(existsSync(join(userData, 'mailpilot.db'))).toBe(true)
 })
@@ -36,7 +36,11 @@ test('renderer has no Node or Electron access', async () => {
     process: typeof (window as unknown as { process?: unknown }).process,
     apiKeys: Object.keys(window.mailpilot),
   }))
-  expect(globals).toEqual({ require: 'undefined', process: 'undefined', apiKeys: ['getInfo'] })
+  expect(globals).toEqual({
+    require: 'undefined',
+    process: 'undefined',
+    apiKeys: ['getInfo', 'listAccounts', 'checkAccounts', 'connectGmail', 'disconnectAccount'],
+  })
 })
 
 test('window runs with locked-down webPreferences', async () => {
@@ -75,6 +79,17 @@ test('CSP blocks eval and inline scripts', async () => {
 test('packaged renderer ships the full production CSP', async () => {
   const meta = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content')
   expect(meta).toBe(CSP)
+})
+
+test('accounts pane starts empty and offers Gmail sign-in', async () => {
+  await expect(page.getByTestId('accounts')).toContainText('No accounts connected.')
+  await expect(page.getByRole('button', { name: 'Connect Gmail' })).toBeVisible()
+  expect(await page.evaluate(() => window.mailpilot.listAccounts())).toEqual([])
+})
+
+test('disconnectAccount rejects a non-UUID id in main', async () => {
+  const err = await page.evaluate(() => window.mailpilot.disconnectAccount('../../etc/passwd').then(() => null, (e: Error) => e.message))
+  expect(err).toContain('invalid payload')
 })
 
 test('page-supplied arguments never reach main (preload forwards fixed calls only)', async () => {

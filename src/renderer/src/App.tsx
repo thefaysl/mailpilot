@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import type { AppInfo } from '../../shared/api'
+import { Accounts } from './Accounts'
 
 export function App() {
   const [info, setInfo] = useState<AppInfo | null>(null)
@@ -13,7 +14,7 @@ export function App() {
     <div className="grid h-screen grid-cols-[220px_360px_1fr] bg-white text-sm text-neutral-900 dark:bg-neutral-900 dark:text-neutral-100">
       <nav aria-label="Accounts and folders" className="border-r border-neutral-200 bg-neutral-50 p-3 dark:border-neutral-800 dark:bg-neutral-950">
         <h2 className="mb-2 text-xs font-semibold uppercase tracking-wide text-neutral-500">Accounts</h2>
-        <p className="text-neutral-500">No accounts connected.</p>
+        <Accounts />
       </nav>
 
       <section aria-label="Message list" className="border-r border-neutral-200 p-3 dark:border-neutral-800">

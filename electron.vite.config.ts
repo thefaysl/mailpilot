@@ -11,6 +11,9 @@ const DEV_CSP = CSP.replace("script-src 'self'", "script-src 'self' 'unsafe-inli
 
 export default defineConfig({
   main: {
+    // Only this prefix is baked into the main bundle at build time: the Desktop client ID and its secret,
+    // both non-confidential for installed apps per Google. Never put other secrets under this prefix.
+    envPrefix: 'MAILPILOT_GOOGLE_',
     build: { rollupOptions: { input: resolve('src/main/index.ts') } },
   },
   preload: {

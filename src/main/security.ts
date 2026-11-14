@@ -24,7 +24,8 @@ export const CSP = [
   "connect-src 'self'",
   "base-uri 'none'",
   "form-action 'none'",
-  "frame-src 'none'",
+  // Only sanitized message bodies, served by main under their own CSP (message-protocol.ts).
+  'frame-src mailpilot-message:',
   "object-src 'none'",
 ].join('; ')
 

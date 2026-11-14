@@ -1,0 +1,113 @@
+// SQLite side of the mail cache. Every query is scoped by account_id: provider IDs are not globally unique.
+import type Database from 'better-sqlite3'
+import type { Changes, SyncStore } from '../core/gmail/sync'
+import type { LabelSummary, MessageSummary } from '../shared/api'
+
+export function gmailStore(db: Database.Database, accountId: string): SyncStore {
+  const upsertMsg = db.prepare(
+    `INSERT INTO email_messages (account_id, provider_message_id, provider_thread_id, from_header, to_header, cc_header,
+       subject, snippet, received_at, unread, starred)
+     VALUES (@a, @id, @threadId, @from, @to, @cc, @subject, @snippet, @date, @unread, @starred)
+     ON CONFLICT (account_id, provider_message_id) DO UPDATE SET
+       provider_thread_id = excluded.provider_thread_id, from_header = excluded.from_header, to_header = excluded.to_header,
+       cc_header = excluded.cc_header, subject = excluded.subject, snippet = excluded.snippet,
+       received_at = excluded.received_at, unread = excluded.unread, starred = excluded.starred`,
+  )
+  const clearMemberships = db.prepare('DELETE FROM message_folder_memberships WHERE account_id = ? AND provider_message_id = ?')
+  const addMembership = db.prepare(
+    'INSERT OR IGNORE INTO message_folder_memberships (account_id, provider_message_id, provider_folder_id) VALUES (?, ?, ?)',
+  )
+  const deleteMsg = db.prepare('DELETE FROM email_messages WHERE account_id = ? AND provider_message_id = ?')
+  const clearFolders = db.prepare('DELETE FROM email_folders WHERE account_id = ?')
+  const addFolder = db.prepare('INSERT INTO email_folders (account_id, provider_folder_id, name, is_system) VALUES (?, ?, ?, ?)')
+  const setCursor = db.prepare(
+    `INSERT INTO sync_states (account_id, cursor, last_sync_at) VALUES (?, ?, ?)
+     ON CONFLICT (account_id) DO UPDATE SET cursor = excluded.cursor, last_sync_at = excluded.last_sync_at`,
+  )
+
+  const clearMessages = db.prepare('DELETE FROM email_messages WHERE account_id = ?')
+
+  const apply = db.transaction((c: Changes) => {
+    if (c.replace) clearMessages.run(accountId)
+    clearFolders.run(accountId)
+    for (const l of c.labels) addFolder.run(accountId, l.id, l.name, l.type === 'system' ? 1 : 0)
+    for (const m of c.upserts) {
+      upsertMsg.run({ ...m, a: accountId, unread: m.unread ? 1 : 0, starred: m.starred ? 1 : 0 })
+      clearMemberships.run(accountId, m.id)
+      for (const l of m.labelIds) addMembership.run(accountId, m.id, l)
+    }
+    for (const id of c.deletes) deleteMsg.run(accountId, id)
+    setCursor.run(accountId, c.cursor, new Date().toISOString())
+  })
+
+  return {
+    cursor: () =>
+      (db.prepare('SELECT cursor FROM sync_states WHERE account_id = ?').get(accountId) as { cursor: string | null } | undefined)
+        ?.cursor ?? null,
+    apply,
+  }
+}
+
+// Labels shown in the sidebar: the useful system ones first, then the user's own labels.
+const SYSTEM_ORDER = ['INBOX', 'STARRED', 'IMPORTANT', 'SENT', 'DRAFT', 'SPAM', 'TRASH']
+
+export function listLabels(db: Database.Database, accountId: string): LabelSummary[] {
+  const rows = db
+    .prepare('SELECT provider_folder_id AS id, name, is_system FROM email_folders WHERE account_id = ?')
+    .all(accountId) as { id: string; name: string; is_system: number }[]
+  const system = SYSTEM_ORDER.flatMap((id) => rows.filter((r) => r.id === id))
+  const user = rows.filter((r) => !r.is_system).sort((a, b) => a.name.localeCompare(b.name))
+  return [...system, ...user].map((r) => ({ id: r.id, name: r.is_system ? r.name.charAt(0) + r.name.slice(1).toLowerCase() : r.name }))
+}
+
+interface MessageRow {
+  provider_message_id: string
+  account_id: string
+  from_header: string
+  to_header: string
+  cc_header: string
+  subject: string
+  snippet: string
+  received_at: number
+  unread: number
+  starred: number
+}
+
+const toSummary = (r: MessageRow): MessageSummary => ({
+  accountId: r.account_id,
+  id: r.provider_message_id,
+  from: r.from_header,
+  to: r.to_header,
+  cc: r.cc_header,
+  subject: r.subject,
+  snippet: r.snippet,
+  date: r.received_at,
+  unread: r.unread === 1,
+  starred: r.starred === 1,
+})
+
+export function listMessages(db: Database.Database, accountId: string, labelId: string, limit = 200): MessageSummary[] {
+  const rows = db
+    .prepare(
+      `SELECT m.* FROM email_messages m
+       JOIN message_folder_memberships f
+         ON f.account_id = m.account_id AND f.provider_message_id = m.provider_message_id
+       WHERE m.account_id = ? AND f.provider_folder_id = ?
+       ORDER BY m.received_at DESC LIMIT ?`,
+    )
+    .all(accountId, labelId, limit) as MessageRow[]
+  return rows.map(toSummary)
+}
+
+export function getMessage(db: Database.Database, accountId: string, id: string) {
+  const r = db
+    .prepare('SELECT * FROM email_messages WHERE account_id = ? AND provider_message_id = ?')
+    .get(accountId, id) as (MessageRow & { body_html: string | null; body_text: string | null; attachment_count: number | null }) | undefined
+  return r && { summary: toSummary(r), bodyHtml: r.body_html, bodyText: r.body_text, attachmentCount: r.attachment_count }
+}
+
+export function saveBody(db: Database.Database, accountId: string, id: string, html: string | null, text: string | null, attachments: number) {
+  db.prepare(
+    'UPDATE email_messages SET body_html = ?, body_text = ?, attachment_count = ? WHERE account_id = ? AND provider_message_id = ?',
+  ).run(html, text, attachments, accountId, id)
+}

@@ -9,6 +9,12 @@ const api: MailpilotApi = {
   connectGmail: () => ipcRenderer.invoke(IPC.connectGmail),
   // Only a string crosses; main validates it as a UUID.
   disconnectAccount: (id: string) => ipcRenderer.invoke(IPC.disconnectAccount, String(id)),
+  syncMail: () => ipcRenderer.invoke(IPC.syncMail),
+  listLabels: (accountId: string) => ipcRenderer.invoke(IPC.listLabels, String(accountId)),
+  listMessages: (accountId: string, labelId: string) =>
+    ipcRenderer.invoke(IPC.listMessages, { accountId: String(accountId), labelId: String(labelId) }),
+  openMessage: (accountId: string, messageId: string) =>
+    ipcRenderer.invoke(IPC.openMessage, { accountId: String(accountId), messageId: String(messageId) }),
 }
 
 contextBridge.exposeInMainWorld('mailpilot', api)

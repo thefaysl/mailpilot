@@ -26,4 +26,11 @@ export default tseslint.config(
       'no-restricted-globals': ['error', 'window', 'document', 'localStorage', 'process', 'require', 'Buffer'],
     },
   },
+  {
+    // Owner-run Node/Electron scripts.
+    files: ['scripts/**/*.mjs'],
+    languageOptions: {
+      globals: Object.fromEntries(['Buffer', 'console', 'fetch', 'URL', 'URLSearchParams'].map((g) => [g, 'readonly'])),
+    },
+  },
 )

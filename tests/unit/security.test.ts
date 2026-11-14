@@ -21,7 +21,7 @@ describe('secureWebPreferences', () => {
 describe('CSP', () => {
   it('has no unsafe sources and blocks objects, frames and forms', () => {
     expect(CSP).not.toMatch(/unsafe-(inline|eval)/)
-    for (const d of ["default-src 'none'", "script-src 'self'", "object-src 'none'", "frame-src 'none'", "form-action 'none'"]) {
+    for (const d of ["default-src 'none'", "script-src 'self'", "object-src 'none'", 'frame-src mailpilot-message:', "form-action 'none'"]) {
       expect(CSP).toContain(d)
     }
   })

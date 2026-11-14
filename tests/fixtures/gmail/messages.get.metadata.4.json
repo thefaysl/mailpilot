@@ -1,0 +1,38 @@
+{
+  "status": 200,
+  "body": {
+    "id": "18f0000000000004",
+    "threadId": "18f0000000000004",
+    "labelIds": [
+      "UNREAD",
+      "IMPORTANT",
+      "CATEGORY_UPDATES",
+      "INBOX"
+    ],
+    "snippet": "Snippet 4",
+    "payload": {
+      "mimeType": "multipart/alternative",
+      "headers": [
+        {
+          "name": "Date",
+          "value": "Thu, 01 Oct 2026 08:04:00 +0000"
+        },
+        {
+          "name": "From",
+          "value": "Person 6 <person6@example.com>"
+        },
+        {
+          "name": "To",
+          "value": "Person 2 <person2@example.com>"
+        },
+        {
+          "name": "Subject",
+          "value": "Subject 4"
+        }
+      ]
+    },
+    "sizeEstimate": 37827,
+    "historyId": "100200",
+    "internalDate": "1790812920000"
+  }
+}

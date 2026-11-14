@@ -1,0 +1,9 @@
+{
+  "status": 200,
+  "body": {
+    "emailAddress": "owner@example.com",
+    "messagesTotal": 3788,
+    "threadsTotal": 3617,
+    "historyId": "100270"
+  }
+}

@@ -1,0 +1,37 @@
+{
+  "status": 200,
+  "body": {
+    "id": "18f0000000000001",
+    "threadId": "18f0000000000001",
+    "labelIds": [
+      "CATEGORY_PROMOTIONS",
+      "UNREAD",
+      "INBOX"
+    ],
+    "snippet": "Snippet 1",
+    "payload": {
+      "mimeType": "multipart/alternative",
+      "headers": [
+        {
+          "name": "From",
+          "value": "Person 1 <person1@example.com>"
+        },
+        {
+          "name": "To",
+          "value": "Person 2 <person2@example.com>"
+        },
+        {
+          "name": "Date",
+          "value": "Thu, 01 Oct 2026 08:01:00 +0000"
+        },
+        {
+          "name": "Subject",
+          "value": "Subject 1"
+        }
+      ]
+    },
+    "sizeEstimate": 125836,
+    "historyId": "100260",
+    "internalDate": "1790813100000"
+  }
+}

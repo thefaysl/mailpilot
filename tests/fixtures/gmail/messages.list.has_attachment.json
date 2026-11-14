@@ -1,0 +1,13 @@
+{
+  "status": 200,
+  "body": {
+    "messages": [
+      {
+        "id": "18f0000000000006",
+        "threadId": "18f0000000000007"
+      }
+    ],
+    "nextPageToken": "PAGE2",
+    "resultSizeEstimate": 201
+  }
+}

@@ -11,7 +11,7 @@ const CONNECT_ERRORS: Record<ConnectError, string> = {
   failed: 'Sign-in failed. Try again.',
 }
 
-export function Accounts() {
+export function Accounts({ onChange }: { onChange(accounts: AccountSummary[]): void }) {
   const [accounts, setAccounts] = useState<AccountSummary[] | null>(null)
   const [connecting, setConnecting] = useState(false)
   const [message, setMessage] = useState<string | null>(null)
@@ -25,6 +25,10 @@ export function Accounts() {
       if (list.length) void api.checkAccounts().then(setAccounts, () => undefined)
     }, () => setMessage('Could not load accounts.'))
   }, [])
+
+  useEffect(() => {
+    if (accounts) onChange(accounts)
+  }, [accounts, onChange])
 
   async function connect() {
     const mine = ++attempt.current

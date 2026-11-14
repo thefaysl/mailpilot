@@ -4,7 +4,14 @@ export const IPC = {
   checkAccounts: 'accounts:check',
   connectGmail: 'accounts:connectGmail',
   disconnectAccount: 'accounts:disconnect',
+  syncMail: 'mail:sync',
+  listLabels: 'mail:listLabels',
+  listMessages: 'mail:listMessages',
+  openMessage: 'mail:openMessage',
 } as const
+
+/** Custom scheme that serves sanitized message bodies into a sandboxed iframe. */
+export const MESSAGE_SCHEME = 'mailpilot-message'
 
 export interface AppInfo {
   appVersion: string
@@ -36,6 +43,36 @@ export type ConnectResult =
   | { ok: true; account: AccountSummary }
   | { ok: false; error: ConnectError; /** Sanitized OAuth error code, e.g. `invalid_request`. */ detail?: string }
 
+export interface LabelSummary {
+  id: string
+  name: string
+}
+
+export interface MessageSummary {
+  accountId: string
+  id: string
+  from: string
+  to: string
+  cc: string
+  subject: string
+  snippet: string
+  /** Epoch ms. */
+  date: number
+  unread: boolean
+  starred: boolean
+}
+
+export type SyncState = 'ok' | 'offline' | 'auth_expired' | 'rate_limited' | 'error'
+
+export interface SyncStatus {
+  accountId: string
+  state: SyncState
+}
+
+export type OpenMessageResult =
+  | { ok: true; message: MessageSummary; accountEmail: string; bodyUrl: string | null; attachmentCount: number }
+  | { ok: false; error: SyncState | 'not_found' }
+
 export interface MailpilotApi {
   getInfo(): Promise<AppInfo>
   listAccounts(): Promise<AccountSummary[]>
@@ -44,4 +81,10 @@ export interface MailpilotApi {
   /** Opens Google sign-in in the system browser. A new call cancels a pending one. */
   connectGmail(): Promise<ConnectResult>
   disconnectAccount(id: string): Promise<void>
+  /** Syncs every connected account; resolves when done. */
+  syncMail(): Promise<SyncStatus[]>
+  listLabels(accountId: string): Promise<LabelSummary[]>
+  listMessages(accountId: string, labelId: string): Promise<MessageSummary[]>
+  /** Fetches and sanitizes the body on first open (cached afterwards). */
+  openMessage(accountId: string, messageId: string): Promise<OpenMessageResult>
 }

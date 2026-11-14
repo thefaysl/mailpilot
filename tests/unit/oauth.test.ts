@@ -43,6 +43,8 @@ describe('authorizationUrl', () => {
       access_type: 'offline',
     })
     expect(q.get('scope')!.split(' ')).toEqual(['openid', 'email', 'https://www.googleapis.com/auth/gmail.modify'])
+    // Account chooser every time, so more Gmail accounts can be added; consent so each one returns a refresh token.
+    expect(q.get('prompt')).toBe('select_account consent')
     expect(q.has('client_secret')).toBe(false)
   })
 })

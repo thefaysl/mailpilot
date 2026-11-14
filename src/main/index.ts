@@ -5,7 +5,7 @@ import { GOOGLE_ENDPOINTS, type Fetch } from '../core/google/oauth'
 import { IPC, MESSAGE_ACTIONS, MESSAGE_SCHEME, type AppInfo } from '../shared/api'
 import { AccountService } from './accounts'
 import { MailService } from './mail'
-import { getMessage, listLabels, listMessages } from './mail-store'
+import { getMessage, listLabels, queryMessages } from './mail-store'
 import { makeMessageHandler } from './message-protocol'
 import { hasFts5, openDatabase, schemaVersion } from './storage/db'
 import { isAppUrl, isSafeExternalUrl, makeHandler, secureWebPreferences } from './security'
@@ -90,8 +90,11 @@ void app.whenReady().then(() => {
   ipcMain.handle(IPC.listLabels, makeHandler(IPC.listLabels, accountId, entryUrl, (id) => listLabels(db, id)))
   ipcMain.handle(
     IPC.listMessages,
-    makeHandler(IPC.listMessages, z.object({ accountId, labelId: z.string().min(1).max(256) }), entryUrl, (p) =>
-      listMessages(db, p.accountId, p.labelId),
+    makeHandler(
+      IPC.listMessages,
+      z.strictObject({ accountId: accountId.nullable(), labelId: z.string().min(1).max(256), unreadOnly: z.boolean(), starredOnly: z.boolean() }),
+      entryUrl,
+      (q) => queryMessages(db, q),
     ),
   )
   ipcMain.handle(

@@ -1,7 +1,7 @@
 // SQLite side of the mail cache. Every query is scoped by account_id: provider IDs are not globally unique.
 import type Database from 'better-sqlite3'
 import type { Changes, SyncStore } from '../core/gmail/sync'
-import type { LabelSummary, MessageSummary } from '../shared/api'
+import type { LabelSummary, MessageQuery, MessageSummary } from '../shared/api'
 
 export function gmailStore(db: Database.Database, accountId: string): SyncStore {
   const upsertMsg = db.prepare(
@@ -87,19 +87,29 @@ const toSummary = (r: MessageRow): MessageSummary => ({
 })
 
 export function listMessages(db: Database.Database, accountId: string, labelId: string, limit = 200): MessageSummary[] {
+  return queryMessages(db, { accountId, labelId, unreadOnly: false, starredOnly: false }, limit)
+}
+
+/**
+ * The message list for one account or, with `accountId: null`, all accounts merged (the unified inbox). Every row
+ * keeps its account id: the same Gmail id in two accounts is two messages. Ties are broken by account and id so the
+ * order never shuffles between reloads.
+ */
+export function queryMessages(db: Database.Database, q: MessageQuery, limit = 300): MessageSummary[] {
   const rows = db
     .prepare(
       `SELECT m.* FROM email_messages m
        JOIN message_folder_memberships f
          ON f.account_id = m.account_id AND f.provider_message_id = m.provider_message_id
-       WHERE m.account_id = ? AND f.provider_folder_id = ?
+       WHERE (@account IS NULL OR m.account_id = @account) AND f.provider_folder_id = @label
+         AND (@unread = 0 OR m.unread = 1) AND (@starred = 0 OR m.starred = 1)
          -- Same rule as visibleIn() in shared/api: Trash and Spam hide a message from every other label.
          AND (f.provider_folder_id IN ('TRASH', 'SPAM') OR NOT EXISTS (
            SELECT 1 FROM message_folder_memberships h
            WHERE h.account_id = m.account_id AND h.provider_message_id = m.provider_message_id AND h.provider_folder_id IN ('TRASH', 'SPAM')))
-       ORDER BY m.received_at DESC LIMIT ?`,
+       ORDER BY m.received_at DESC, m.account_id, m.provider_message_id LIMIT @limit`,
     )
-    .all(accountId, labelId, limit) as MessageRow[]
+    .all({ account: q.accountId, label: q.labelId, unread: q.unreadOnly ? 1 : 0, starred: q.starredOnly ? 1 : 0, limit }) as MessageRow[]
   return rows.map(toSummary)
 }
 

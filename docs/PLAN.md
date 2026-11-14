@@ -36,7 +36,8 @@ Consequences:
 - Google Cloud project, Gmail API enabled, OAuth consent screen in Testing, owner added as test user,
   "Desktop app" OAuth client (loopback redirect).
 - Microsoft Entra app registration (public client, personal + work accounts) — needed by P5, can wait.
-- IMAP account — not needed while IMAP is parked (see P3).
+- Google app moved from Testing to In production (unverified, personal use): Testing signs every account out after
+  7 days. Domain mailbox IMAP details for P3b.
 - Done when: client IDs (not secrets) are recorded in `.env.local` (git-ignored) and the consent screen loads.
 
 ### P1 — Walking skeleton + packaging proof
@@ -60,18 +61,21 @@ Accept: fixture replay — restart resumes without duplicates; expired history t
 sanitizer passes an XSS corpus (scripts, event handlers, forms, iframes, `javascript:` links, CSS url()); remote
 image URLs not requested.
 
-### P3 — IMAP read (iCloud) + shared contract + unified inbox — **parked** (2026-11-14)
-Owner decision: MailPilot stays Gmail-only for now (iCloud not used; Zoho's free plan has no IMAP). Started work
-(TLS-only IMAP connect, account form, in-repo fake IMAP server, fixture recorder) is parked, unreviewed, on branch
-`p3a-imap-read`. The shared contract and unified inbox come back with the next provider.
-IMAP read-only with TLS, UIDVALIDITY/UID, IDLE with polling fallback. **Now** extract the provider contract from two
-real shapes (Gmail labels vs IMAP mailboxes). Unified inbox read path with source-account badges and filters.
-Accept: Gmail and IMAP adapters pass one shared contract test suite; UIDVALIDITY reset test against a local IMAP
-test server; merged inbox ordering + per-account filter tests; provider-ID collision across accounts test.
+### P3 — Unified inbox (revived 2026-11-14, ahead of P4b)
+Owner has 7 Gmail accounts, a domain mailbox on a web host (IMAP) and 3 Zoho accounts (free plan: no IMAP, no Mail
+API, so left out unless upgraded to Mail Lite). Split:
+- **P3a — Gmail accounts + unified inbox.** Many Gmail accounts (account chooser on connect), "All inboxes" merged by
+  date with source-account badges, filters by account/unread/starred, per-account labels, independent per-account
+  sync. Accept: merged ordering and filter tests; provider-ID collision across accounts; one failing account never
+  blocks the others; packaged test of the merged view.
+- **P3b — Domain mail over IMAP + shared contract.** Revive the parked branch `p3a-imap-read` (TLS-only connect, form,
+  in-repo fake IMAP server), add UIDVALIDITY/UID sync, bodies, IDLE with polling fallback; extract the provider
+  contract from Gmail + IMAP; IMAP joins "All inboxes". Accept: both adapters pass one shared contract suite;
+  UIDVALIDITY reset test against the local IMAP test server.
 
 ### P4 — Write operations (Gmail only while IMAP is parked)
-Split (2026-11-14): **P4a** read/unread (mark read on open), star, archive, trash/untrash; scope `gmail.readonly` →
-`gmail.modify` (also covers drafts and send). **P4b** outbox, send/reply/forward, drafts, attachments.
+Split (2026-11-14): **P4a** (done) read/unread (mark read on open), star, archive, trash/untrash; scope `gmail.readonly` →
+`gmail.modify` (also covers drafts and send). **P4b** outbox, send/reply/forward with a From-account choice, drafts, attachments (after P3).
 Outbox state machine (draft → queued → sending → sent | failed | unknown), send/reply/forward, read/star/
 archive/trash, drafts, on-demand attachments with path-traversal-safe filenames.
 Accept: test fails if UI shows "sent" before the provider returns an ID; network drop mid-send → "unknown", never

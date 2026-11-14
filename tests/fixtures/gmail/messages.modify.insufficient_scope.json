@@ -1,0 +1,28 @@
+{
+  "status": 403,
+  "body": {
+    "error": {
+      "code": 403,
+      "message": "REDACTED",
+      "errors": [
+        {
+          "message": "REDACTED",
+          "domain": "global",
+          "reason": "insufficientPermissions"
+        }
+      ],
+      "status": "PERMISSION_DENIED",
+      "details": [
+        {
+          "@type": "REDACTED",
+          "reason": "ACCESS_TOKEN_SCOPE_INSUFFICIENT",
+          "domain": "googleapis.com",
+          "metadata": {
+            "service": "REDACTED",
+            "method": "REDACTED"
+          }
+        }
+      ]
+    }
+  }
+}

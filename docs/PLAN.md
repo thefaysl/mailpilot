@@ -36,7 +36,7 @@ Consequences:
 - Google Cloud project, Gmail API enabled, OAuth consent screen in Testing, owner added as test user,
   "Desktop app" OAuth client (loopback redirect).
 - Microsoft Entra app registration (public client, personal + work accounts) — needed by P5, can wait.
-- iCloud app-specific password — needed by P3.
+- IMAP account — not needed while IMAP is parked (see P3).
 - Done when: client IDs (not secrets) are recorded in `.env.local` (git-ignored) and the consent screen loads.
 
 ### P1 — Walking skeleton + packaging proof
@@ -60,13 +60,18 @@ Accept: fixture replay — restart resumes without duplicates; expired history t
 sanitizer passes an XSS corpus (scripts, event handlers, forms, iframes, `javascript:` links, CSS url()); remote
 image URLs not requested.
 
-### P3 — IMAP read (iCloud) + shared contract + unified inbox
+### P3 — IMAP read (iCloud) + shared contract + unified inbox — **parked** (2026-11-14)
+Owner decision: MailPilot stays Gmail-only for now (iCloud not used; Zoho's free plan has no IMAP). Started work
+(TLS-only IMAP connect, account form, in-repo fake IMAP server, fixture recorder) is parked, unreviewed, on branch
+`p3a-imap-read`. The shared contract and unified inbox come back with the next provider.
 IMAP read-only with TLS, UIDVALIDITY/UID, IDLE with polling fallback. **Now** extract the provider contract from two
 real shapes (Gmail labels vs IMAP mailboxes). Unified inbox read path with source-account badges and filters.
 Accept: Gmail and IMAP adapters pass one shared contract test suite; UIDVALIDITY reset test against a local IMAP
 test server; merged inbox ordering + per-account filter tests; provider-ID collision across accounts test.
 
-### P4 — Write operations (Gmail + IMAP/SMTP)
+### P4 — Write operations (Gmail only while IMAP is parked)
+Split (2026-11-14): **P4a** read/unread (mark read on open), star, archive, trash/untrash; scope `gmail.readonly` →
+`gmail.modify` (also covers drafts and send). **P4b** outbox, send/reply/forward, drafts, attachments.
 Outbox state machine (draft → queued → sending → sent | failed | unknown), send/reply/forward, read/star/
 archive/trash, drafts, on-demand attachments with path-traversal-safe filenames.
 Accept: test fails if UI shows "sent" before the provider returns an ID; network drop mid-send → "unknown", never

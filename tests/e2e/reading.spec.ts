@@ -14,6 +14,7 @@ const APP = join(__dirname, '../../release/mac-arm64/MailPilot.app/Contents/MacO
 let app: ElectronApplication
 let page: Page
 let userData: string
+let accountId: string
 let server: Server
 const hits: string[] = []
 
@@ -27,7 +28,7 @@ test.beforeAll(async () => {
 
   userData = mkdtempSync(join(tmpdir(), 'mailpilot-e2e-read-'))
   const db = openDatabase(join(userData, 'mailpilot.db'))
-  const accountId = randomUUID()
+  accountId = randomUUID()
   db.prepare(`INSERT INTO email_accounts VALUES (?, 'gmail', 'sub', 'owner@example.com', 'connected', ?, '2026-11-14', '2026-11-14')`).run(
     accountId,
     randomUUID(),
@@ -47,9 +48,17 @@ test.beforeAll(async () => {
       'Seeded subject', 'Seeded snippet', ?, 1, 0, ?, NULL, 0)`,
   ).run(accountId, Date.UTC(2026, 10, 14), hostile)
   db.prepare(`INSERT INTO message_folder_memberships VALUES (?, 'abc123', 'INBOX')`).run(accountId)
+  // A second, already-read message (opening it sends no mark-read) for the pending-action tests.
+  db.prepare(
+    `INSERT INTO email_messages VALUES (?, 'abc124', 'abc124', 'Person 2 <person2@example.com>', 'owner@example.com', '',
+      'Second subject', 'Second snippet', ?, 0, 0, '<p>second</p>', NULL, 0)`,
+  ).run(accountId, Date.UTC(2026, 10, 13))
+  db.prepare(`INSERT INTO message_folder_memberships VALUES (?, 'abc124', 'INBOX')`).run(accountId)
   db.close()
 
-  app = await electron.launch({ executablePath: APP, env: { ...process.env, MAILPILOT_USER_DATA: userData } })
+  // --use-mock-keychain: safeStorage must not touch the owner's login Keychain. Each repackaged (re-signed) binary
+  // would otherwise trigger a macOS Keychain permission prompt that blocks the app until someone answers it.
+  app = await electron.launch({ executablePath: APP, args: ['--use-mock-keychain'], env: { ...process.env, MAILPILOT_USER_DATA: userData } })
   page = await app.firstWindow()
   await app.evaluate(({ shell }) => {
     const g = globalThis as unknown as { __opened: string[] }
@@ -87,6 +96,113 @@ test('links in the body open in the system browser, and the frame does not navig
   expect(app.windows()).toHaveLength(1)
 })
 
+test('an action Gmail does not confirm changes nothing on screen (no optimistic update)', async () => {
+  await page.getByTestId('messages').getByText('Seeded subject').click()
+  await page.getByTestId('action-archive').click()
+  await expect(page.getByTestId('action-error')).toHaveText(/Sign-in expired\. The change was not confirmed\./)
+  await expect(page.getByTestId('messages')).toContainText('Seeded subject')
+  await expect(page.getByTestId('action-archive')).toBeEnabled()
+  await expect(page.getByTestId('action-read')).toBeVisible() // still unread: mark-read on open was not confirmed either
+})
+
 test('an account with no stored credential is shown as sign-in expired after startup sync', async () => {
   await expect(page.getByTestId('accounts')).toContainText('Sign-in expired')
+})
+
+// From here on, main's messageAction handler is replaced by one that holds every answer until the test releases it,
+// so the renderer can be observed while "Gmail has not answered yet". No test hook ships in the app.
+type Pending = { channel: string; key: string; resolve(r: unknown): void }
+const hold = (channel: string) =>
+  app.evaluate(({ ipcMain }, ch) => {
+    const g = globalThis as unknown as { __pending?: Pending[] }
+    g.__pending ??= []
+    ipcMain.removeHandler(ch)
+    ipcMain.handle(ch, (_e, p: { action?: string; messageId: string }) =>
+      new Promise((resolve) => g.__pending!.push({ channel: ch, key: p.action ?? p.messageId, resolve })),
+    )
+  }, channel)
+const holdActions = () => hold('mail:messageAction')
+const releaseOn = (channel: string, key: string, result: unknown) =>
+  app.evaluate(
+    (_e, [ch, k, r]) => {
+      const g = globalThis as unknown as { __pending: Pending[] }
+      const i = g.__pending.findIndex((p) => p.channel === ch && p.key === k)
+      g.__pending.splice(i, 1)[0]!.resolve(r)
+    },
+    [channel, key, result] as const,
+  )
+const release = (action: string, result: unknown) => releaseOn('mail:messageAction', action, result)
+const second = (over: Record<string, unknown>) => ({
+  accountId,
+  id: 'abc124',
+  from: 'Person 2 <person2@example.com>',
+  to: 'owner@example.com',
+  cc: '',
+  subject: 'Second subject',
+  snippet: 'Second snippet',
+  date: Date.UTC(2026, 10, 13),
+  unread: false,
+  starred: false,
+  ...over,
+})
+
+test('while Gmail has not answered, the screen shows the message unchanged; it changes only on the answer', async () => {
+  await holdActions()
+  await page.getByTestId('messages').getByText('Second subject').click()
+  await page.getByTestId('action-star').click()
+  await expect(page.getByText('Waiting for Gmail…')).toBeVisible()
+  await expect(page.getByTestId('action-star')).toBeDisabled()
+  await expect(page.getByTestId('action-star')).toHaveAttribute('aria-pressed', 'false')
+  await expect(page.getByTestId('action-unstar')).toHaveCount(0)
+  await page.waitForTimeout(300)
+  await expect(page.getByTestId('action-unstar')).toHaveCount(0)
+  await release('star', { ok: true, message: second({ starred: true }), labels: ['INBOX', 'STARRED'] })
+  await expect(page.getByTestId('action-unstar')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByText('Waiting for Gmail…')).toHaveCount(0)
+})
+
+test('an action that finishes after the user opened another message leaves the new message alone', async () => {
+  await page.getByTestId('messages').getByText('Second subject').click()
+  await page.getByTestId('action-archive').click()
+  await page.getByTestId('messages').getByText('Seeded subject').click()
+  await expect(page.getByTestId('reader').getByRole('heading')).toHaveText('Seeded subject')
+  await release('archive', { ok: true, message: second({}), labels: [] })
+  await page.waitForTimeout(300)
+  await expect(page.getByTestId('reader').getByRole('heading')).toHaveText('Seeded subject')
+  await expect(page.getByTestId('action-error')).toHaveCount(0)
+  await expect(page.getByTestId('action-archive')).toBeEnabled()
+})
+
+test('leaving a message and coming back before its action is answered: the reader shows Gmail\'s confirmed state', async () => {
+  // The answer is Gmail's confirmed state of this same message, so showing it is correct; dropping it would leave the
+  // reader showing the pre-action state, which is no longer true.
+  await page.getByTestId('messages').getByText('Second subject').click()
+  // Held answers never write the cache, so the message opens unstarred again.
+  await page.getByTestId('action-star').click()
+  await page.getByTestId('messages').getByText('Seeded subject').click()
+  await page.getByTestId('messages').getByText('Second subject').click()
+  await expect(page.getByTestId('reader').getByRole('heading')).toHaveText('Second subject')
+  await expect(page.getByTestId('action-star')).toHaveAttribute('aria-pressed', 'false')
+  await release('star', { ok: true, message: second({ starred: true }), labels: ['INBOX', 'STARRED'] })
+  await expect(page.getByTestId('action-unstar')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('action-error')).toHaveCount(0)
+})
+
+test('a slow openMessage answer for an earlier selection never replaces the current message', async () => {
+  await hold('mail:openMessage')
+  const opened = (id: string, subject: string) => ({
+    ok: true,
+    message: second({ id, subject }),
+    labels: ['INBOX'],
+    accountEmail: 'owner@example.com',
+    bodyUrl: null,
+    attachmentCount: 0,
+  })
+  await page.getByTestId('messages').getByText('Second subject').click()
+  await page.getByTestId('messages').getByText('Seeded subject').click()
+  await releaseOn('mail:openMessage', 'abc123', opened('abc123', 'Seeded subject'))
+  await expect(page.getByTestId('reader').getByRole('heading')).toHaveText('Seeded subject')
+  await releaseOn('mail:openMessage', 'abc124', opened('abc124', 'Second subject')) // the stale, earlier selection
+  await page.waitForTimeout(300)
+  await expect(page.getByTestId('reader').getByRole('heading')).toHaveText('Seeded subject')
 })

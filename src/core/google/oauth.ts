@@ -15,8 +15,9 @@ export const GOOGLE_ENDPOINTS: OAuthEndpoints = {
   revokeUrl: 'https://oauth2.googleapis.com/revoke',
 }
 
-// gmail.readonly is requested now so P2b can read without a second consent.
-export const GMAIL_SCOPES = ['openid', 'email', 'https://www.googleapis.com/auth/gmail.readonly']
+// gmail.modify (P4a): read plus label changes and trash, and also drafts and send for P4b, so one consent covers
+// both. It does not allow permanent deletion. Accounts connected with gmail.readonly must reconnect to change mail.
+export const GMAIL_SCOPES = ['openid', 'email', 'https://www.googleapis.com/auth/gmail.modify']
 
 export type Fetch = (url: string, init: { method: string; headers: Record<string, string>; body?: string }) => Promise<{
   ok: boolean

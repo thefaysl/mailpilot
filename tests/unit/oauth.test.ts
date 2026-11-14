@@ -42,7 +42,7 @@ describe('authorizationUrl', () => {
       code_challenge_method: 'S256',
       access_type: 'offline',
     })
-    expect(q.get('scope')!.split(' ')).toEqual(['openid', 'email', 'https://www.googleapis.com/auth/gmail.readonly'])
+    expect(q.get('scope')!.split(' ')).toEqual(['openid', 'email', 'https://www.googleapis.com/auth/gmail.modify'])
     expect(q.has('client_secret')).toBe(false)
   })
 })

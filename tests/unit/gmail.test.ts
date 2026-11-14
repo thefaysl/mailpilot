@@ -63,7 +63,8 @@ describe('GmailClient errors', () => {
     [429, undefined, 'rate_limited'],
     [403, 'rateLimitExceeded', 'rate_limited'],
     [403, 'userRateLimitExceeded', 'rate_limited'],
-    [403, 'insufficientPermissions', 'http_403'],
+    [403, 'insufficientPermissions', 'insufficient_scope'],
+    [403, 'forbidden', 'http_403'],
     [500, undefined, 'http_500'],
   ])('HTTP %i %s → %s', async (status, reason, code) => {
     const g = new FakeGmail()

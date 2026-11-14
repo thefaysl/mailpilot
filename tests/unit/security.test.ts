@@ -42,6 +42,10 @@ describe('isAppUrl', () => {
     expect(isAppUrl('file:///etc/passwd', ENTRY)).toBe(false)
     expect(isAppUrl('https://evil.example/index.html', ENTRY)).toBe(false)
     expect(isAppUrl('garbage', ENTRY)).toBe(false)
+    // Same path on another host or scheme: file: origins are all "null", so origin alone would pass these.
+    expect(isAppUrl(ENTRY.replace('file:///', 'file://evil.example/'), ENTRY)).toBe(false)
+    expect(isAppUrl(ENTRY.replace('file:', 'blob:'), ENTRY)).toBe(false)
+    expect(isAppUrl('http://localhost:5173/index.html', 'http://localhost:5174/index.html')).toBe(false)
   })
 })
 

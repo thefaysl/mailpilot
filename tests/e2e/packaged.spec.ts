@@ -2,6 +2,7 @@ import { _electron as electron, expect, test, type ElectronApplication, type Pag
 import { existsSync, mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { CSP } from '../../src/main/security'
 
 const APP = join(__dirname, '../../release/mac-arm64/MailPilot.app/Contents/MacOS/MailPilot')
 
@@ -71,6 +72,11 @@ test('CSP blocks eval and inline scripts', async () => {
   expect(result).toEqual({ evalBlocked: true, inlineRan: false })
 })
 
+test('packaged renderer ships the full production CSP', async () => {
+  const meta = await page.locator('meta[http-equiv="Content-Security-Policy"]').getAttribute('content')
+  expect(meta).toBe(CSP)
+})
+
 test('page-supplied arguments never reach main (preload forwards fixed calls only)', async () => {
   const info = await page.evaluate(() => {
     const getInfo = window.mailpilot.getInfo as unknown as (p: unknown) => Promise<{ fts5: boolean }>
@@ -88,5 +94,24 @@ test('navigation away and new windows are denied', async () => {
   })
   await page.waitForTimeout(500)
   expect(page.url()).toBe(before)
+  expect(app.windows()).toHaveLength(1)
+})
+
+test('window.open sends only https/mailto to the system browser', async () => {
+  // Record instead of opening a real browser. Main reads electron.shell.openExternal at call time.
+  await app.evaluate(({ shell }) => {
+    const g = globalThis as unknown as { __opened: string[] }
+    g.__opened = []
+    shell.openExternal = async (url: string) => {
+      g.__opened.push(url)
+    }
+  })
+  await page.evaluate(() => {
+    for (const u of ['https://example.com/', 'mailto:a@b.c', 'http://example.com/', 'javascript:alert(1)', 'file:///etc/passwd'])
+      window.open(u)
+  })
+  await page.waitForTimeout(500)
+  const opened = await app.evaluate(() => (globalThis as unknown as { __opened: string[] }).__opened)
+  expect(opened).toEqual(['https://example.com/', 'mailto:a@b.c'])
   expect(app.windows()).toHaveLength(1)
 })

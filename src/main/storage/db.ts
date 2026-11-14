@@ -56,7 +56,11 @@ export function hasFts5(db: Database.Database): boolean {
   } catch {
     return false
   } finally {
-    db.exec('DROP TABLE IF EXISTS temp.fts5_probe')
+    try {
+      db.exec('DROP TABLE IF EXISTS temp.fts5_probe')
+    } catch {
+      // Best effort: a leftover temp table vanishes with the connection.
+    }
   }
 }
 

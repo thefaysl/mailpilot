@@ -43,7 +43,8 @@ export function isAppUrl(raw: string, appEntryUrl: string): boolean {
   try {
     const url = new URL(raw)
     const entry = new URL(appEntryUrl)
-    return url.origin === entry.origin && url.pathname === entry.pathname
+    // origin is "null" for every file: URL, so compare protocol and host explicitly.
+    return url.protocol === entry.protocol && url.host === entry.host && url.pathname === entry.pathname
   } catch {
     return false
   }

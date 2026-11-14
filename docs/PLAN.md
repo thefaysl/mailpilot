@@ -84,6 +84,7 @@ budget (set in P6 from a measured baseline); keymap test covers every triage act
 drafts/outbox/settings.
 
 ### P7 — Release (only if distributing)
+Before distributing: the Google Desktop client secret is baked into personal builds (see `docs/phases/P2a.md`); revisit.
 Developer ID signing, hardened runtime, notarization, Google verification/CASA, Microsoft publisher verification.
 
 ## Known open items

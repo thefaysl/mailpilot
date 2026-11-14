@@ -8,6 +8,7 @@ export const IPC = {
   listLabels: 'mail:listLabels',
   listMessages: 'mail:listMessages',
   openMessage: 'mail:openMessage',
+  messageAction: 'mail:messageAction',
 } as const
 
 /** Custom scheme that serves sanitized message bodies into a sandboxed iframe. */
@@ -70,8 +71,26 @@ export interface SyncStatus {
 }
 
 export type OpenMessageResult =
-  | { ok: true; message: MessageSummary; accountEmail: string; bodyUrl: string | null; attachmentCount: number }
+  | { ok: true; message: MessageSummary; labels: string[]; accountEmail: string; bodyUrl: string | null; attachmentCount: number }
   | { ok: false; error: SyncState | 'not_found' }
+
+/**
+ * Whether a message with these labels belongs in a label view. Like Gmail's own UI, Trash and Spam hide a message from
+ * every other label: Gmail keeps the message's other labels (possibly INBOX) when it is trashed.
+ * `listMessages` in main applies the same rule in SQL.
+ */
+export function visibleIn(labels: string[], labelId: string): boolean {
+  const hidden = labelId !== 'TRASH' && labelId !== 'SPAM' && labels.some((l) => l === 'TRASH' || l === 'SPAM')
+  return labels.includes(labelId) && !hidden
+}
+
+export const MESSAGE_ACTIONS = ['read', 'unread', 'star', 'unstar', 'archive', 'trash', 'untrash'] as const
+export type MessageAction = (typeof MESSAGE_ACTIONS)[number]
+
+/** `ok: true` only after Gmail confirmed the change; `message` and `labels` are Gmail's answer, not a guess. */
+export type ActionResult =
+  | { ok: true; message: MessageSummary; labels: string[] }
+  | { ok: false; error: SyncState | 'not_found' | 'needs_permission' }
 
 export interface MailpilotApi {
   getInfo(): Promise<AppInfo>
@@ -87,4 +106,6 @@ export interface MailpilotApi {
   listMessages(accountId: string, labelId: string): Promise<MessageSummary[]>
   /** Fetches and sanitizes the body on first open (cached afterwards). */
   openMessage(accountId: string, messageId: string): Promise<OpenMessageResult>
+  /** Changes a message at Gmail; the local copy changes only after Gmail confirms. */
+  messageAction(accountId: string, messageId: string, action: MessageAction): Promise<ActionResult>
 }

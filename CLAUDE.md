@@ -34,7 +34,7 @@ Inspect repo/docs first. Implement one milestone at a time. State plan before ed
 
 ## Order
 Follow `docs/PLAN.md` (supersedes the old 8-milestone order): Day 0 → P1 skeleton + packaging proof →
-P2a Gmail sign-in → P2b Gmail read → P3 IMAP read + shared contract + unified inbox → P4 writes →
+P2a Gmail sign-in → P2b Gmail read → (P3 IMAP parked) → P4a Gmail actions → P4b compose/send →
 P5 Microsoft Graph → P6 hardening → P7 release (only if distributing). Each phase ships `docs/phases/PN.md`
 with command-level acceptance checks for Codex review.
 

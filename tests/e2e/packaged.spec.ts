@@ -13,7 +13,9 @@ let userData: string
 test.beforeAll(async () => {
   if (!existsSync(APP)) throw new Error(`Packaged app not found at ${APP}. Run pnpm package:mac first.`)
   userData = mkdtempSync(join(tmpdir(), 'mailpilot-e2e-'))
-  app = await electron.launch({ executablePath: APP, env: { ...process.env, MAILPILOT_USER_DATA: userData } })
+  // --use-mock-keychain: safeStorage must not touch the owner's login Keychain. Each repackaged (re-signed) binary
+  // would otherwise trigger a macOS Keychain permission prompt that blocks the app until someone answers it.
+  app = await electron.launch({ executablePath: APP, args: ['--use-mock-keychain'], env: { ...process.env, MAILPILOT_USER_DATA: userData } })
   page = await app.firstWindow()
 })
 
@@ -39,7 +41,7 @@ test('renderer has no Node or Electron access', async () => {
   expect(globals).toEqual({
     require: 'undefined',
     process: 'undefined',
-    apiKeys: ['getInfo', 'listAccounts', 'checkAccounts', 'connectGmail', 'disconnectAccount', 'syncMail', 'listLabels', 'listMessages', 'openMessage'],
+    apiKeys: ['getInfo', 'listAccounts', 'checkAccounts', 'connectGmail', 'disconnectAccount', 'syncMail', 'listLabels', 'listMessages', 'openMessage', 'messageAction'],
   })
 })
 

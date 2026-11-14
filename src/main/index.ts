@@ -2,7 +2,7 @@ import { app, BrowserWindow, ipcMain, protocol, safeStorage, session, shell } fr
 import { join } from 'node:path'
 import { z } from 'zod'
 import { GOOGLE_ENDPOINTS, type Fetch } from '../core/google/oauth'
-import { IPC, MESSAGE_SCHEME, type AppInfo } from '../shared/api'
+import { IPC, MESSAGE_ACTIONS, MESSAGE_SCHEME, type AppInfo } from '../shared/api'
 import { AccountService } from './accounts'
 import { MailService } from './mail'
 import { getMessage, listLabels, listMessages } from './mail-store'
@@ -97,6 +97,12 @@ void app.whenReady().then(() => {
   ipcMain.handle(
     IPC.openMessage,
     makeHandler(IPC.openMessage, messageRef, entryUrl, (p) => mail.openMessage(p.accountId, p.messageId)),
+  )
+  ipcMain.handle(
+    IPC.messageAction,
+    makeHandler(IPC.messageAction, messageRef.extend({ action: z.enum(MESSAGE_ACTIONS) }), entryUrl, (p) =>
+      mail.act(p.accountId, p.messageId, p.action),
+    ),
   )
   ipcMain.handle(IPC.listAccounts, makeHandler(IPC.listAccounts, z.undefined(), entryUrl, () => accounts.list()))
   ipcMain.handle(IPC.checkAccounts, makeHandler(IPC.checkAccounts, z.undefined(), entryUrl, () => accounts.check()))

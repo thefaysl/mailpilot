@@ -30,7 +30,7 @@ export default tseslint.config(
     // Owner-run Node/Electron scripts.
     files: ['scripts/**/*.mjs'],
     languageOptions: {
-      globals: Object.fromEntries(['Buffer', 'console', 'fetch', 'URL', 'URLSearchParams'].map((g) => [g, 'readonly'])),
+      globals: Object.fromEntries(['Buffer', 'console', 'fetch', 'process', 'URL', 'URLSearchParams'].map((g) => [g, 'readonly'])),
     },
   },
 )

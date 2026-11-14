@@ -45,6 +45,9 @@ const Labels = z.object({
   labels: z.array(z.object({ id: z.string(), name: z.string(), type: z.enum(['system', 'user']) })),
 })
 export type GmailLabel = z.infer<typeof Labels>['labels'][number]
+/** What modify/trash/untrash return (recorded fixtures): the message's id and its labels after the change. */
+const Changed = z.object({ id: z.string(), threadId: z.string(), labelIds: z.array(z.string()).default([]) })
+export type GmailChanged = z.infer<typeof Changed>
 const MessageList = z.object({ messages: z.array(Ref).default([]), nextPageToken: z.string().optional() })
 const History = z.object({
   history: z
@@ -67,7 +70,15 @@ const ErrorBody = z.object({
   error: z.object({ code: z.number(), errors: z.array(z.object({ reason: z.string() })).optional() }),
 })
 
-export type GmailErrorCode = 'not_found' | 'unauthorized' | 'rate_limited' | 'network' | 'bad_response' | `http_${number}`
+export type GmailErrorCode =
+  | 'not_found'
+  | 'unauthorized'
+  | 'rate_limited'
+  /** The token lacks a scope (e.g. a read-only grant asked to modify): the user must reconnect. */
+  | 'insufficient_scope'
+  | 'network'
+  | 'bad_response'
+  | `http_${number}`
 
 /** Carries a short code only, never response bodies or tokens. */
 export class GmailError extends Error {
@@ -85,25 +96,35 @@ export class GmailClient {
     private readonly base = GMAIL_API,
   ) {}
 
-  private async get<S extends z.ZodType>(schema: S, path: string, params: [string, string][] = []): Promise<z.infer<S>> {
+  private get<S extends z.ZodType>(schema: S, path: string, params: [string, string][] = []): Promise<z.infer<S>> {
+    return this.call('GET', schema, path, params)
+  }
+
+  private post<S extends z.ZodType>(schema: S, path: string, body?: unknown): Promise<z.infer<S>> {
+    return this.call('POST', schema, path, [], body)
+  }
+
+  private async call<S extends z.ZodType>(method: 'GET' | 'POST', schema: S, path: string, params: [string, string][], body?: unknown): Promise<z.infer<S>> {
     const url = new URL(this.base + path)
     for (const [k, v] of params) url.searchParams.append(k, v)
-    const auth = `Bearer ${await this.token()}`
+    const headers: Record<string, string> = { authorization: `Bearer ${await this.token()}` }
+    if (body !== undefined) headers['content-type'] = 'application/json'
     let res: Awaited<ReturnType<Fetch>>
     try {
-      res = await this.fetch(url.href, { method: 'GET', headers: { authorization: auth } })
+      res = await this.fetch(url.href, { method, headers, ...(body !== undefined && { body: JSON.stringify(body) }) })
     } catch {
       throw new GmailError('network')
     }
-    const body: unknown = await res.json().catch(() => null)
+    const json: unknown = await res.json().catch(() => null)
     if (!res.ok) {
-      const reason = ErrorBody.safeParse(body).data?.error.errors?.[0]?.reason ?? ''
+      const reason = ErrorBody.safeParse(json).data?.error.errors?.[0]?.reason ?? ''
       if (res.status === 404) throw new GmailError('not_found')
       if (res.status === 401) throw new GmailError('unauthorized')
       if (res.status === 429 || (res.status === 403 && RATE_LIMIT_REASONS.has(reason))) throw new GmailError('rate_limited')
+      if (res.status === 403 && reason === 'insufficientPermissions') throw new GmailError('insufficient_scope')
       throw new GmailError(`http_${res.status}`)
     }
-    const parsed = schema.safeParse(body)
+    const parsed = schema.safeParse(json)
     if (!parsed.success) throw new GmailError('bad_response')
     return parsed.data
   }
@@ -138,5 +159,18 @@ export class GmailClient {
     const p: [string, string][] = [['startHistoryId', startHistoryId], ['maxResults', '500']]
     if (pageToken) p.push(['pageToken', pageToken])
     return this.get(History, '/history', p)
+  }
+
+  /** Adds/removes labels (read = remove UNREAD, star = add STARRED, archive = remove INBOX). */
+  modify(id: string, add: string[], remove: string[]): Promise<GmailChanged> {
+    return this.post(Changed, `/messages/${encodeURIComponent(id)}/modify`, { addLabelIds: add, removeLabelIds: remove })
+  }
+
+  trash(id: string): Promise<GmailChanged> {
+    return this.post(Changed, `/messages/${encodeURIComponent(id)}/trash`)
+  }
+
+  untrash(id: string): Promise<GmailChanged> {
+    return this.post(Changed, `/messages/${encodeURIComponent(id)}/untrash`)
   }
 }

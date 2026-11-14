@@ -93,6 +93,10 @@ export function listMessages(db: Database.Database, accountId: string, labelId: 
        JOIN message_folder_memberships f
          ON f.account_id = m.account_id AND f.provider_message_id = m.provider_message_id
        WHERE m.account_id = ? AND f.provider_folder_id = ?
+         -- Same rule as visibleIn() in shared/api: Trash and Spam hide a message from every other label.
+         AND (f.provider_folder_id IN ('TRASH', 'SPAM') OR NOT EXISTS (
+           SELECT 1 FROM message_folder_memberships h
+           WHERE h.account_id = m.account_id AND h.provider_message_id = m.provider_message_id AND h.provider_folder_id IN ('TRASH', 'SPAM')))
        ORDER BY m.received_at DESC LIMIT ?`,
     )
     .all(accountId, labelId, limit) as MessageRow[]
@@ -103,7 +107,39 @@ export function getMessage(db: Database.Database, accountId: string, id: string)
   const r = db
     .prepare('SELECT * FROM email_messages WHERE account_id = ? AND provider_message_id = ?')
     .get(accountId, id) as (MessageRow & { body_html: string | null; body_text: string | null; attachment_count: number | null }) | undefined
-  return r && { summary: toSummary(r), bodyHtml: r.body_html, bodyText: r.body_text, attachmentCount: r.attachment_count }
+  return r && { summary: toSummary(r), labels: labelsOf(db, accountId, id), bodyHtml: r.body_html, bodyText: r.body_text, attachmentCount: r.attachment_count }
+}
+
+function labelsOf(db: Database.Database, accountId: string, id: string): string[] {
+  return (
+    db
+      .prepare('SELECT provider_folder_id AS l FROM message_folder_memberships WHERE account_id = ? AND provider_message_id = ? ORDER BY 1')
+      .all(accountId, id) as { l: string }[]
+  ).map((r) => r.l)
+}
+
+/**
+ * Applies the labels Gmail reported after a change: flags and memberships in one transaction. Returns false (and
+ * writes nothing) when the cached message is gone, e.g. a sync removed it while the request was in flight.
+ */
+export function applyLabels(db: Database.Database, accountId: string, id: string, labelIds: string[]): boolean {
+  return db.transaction(() => {
+    const { changes } = db.prepare('UPDATE email_messages SET unread = ?, starred = ? WHERE account_id = ? AND provider_message_id = ?').run(
+      labelIds.includes('UNREAD') ? 1 : 0,
+      labelIds.includes('STARRED') ? 1 : 0,
+      accountId,
+      id,
+    )
+    if (changes === 0) return false
+    db.prepare('DELETE FROM message_folder_memberships WHERE account_id = ? AND provider_message_id = ?').run(accountId, id)
+    const add = db.prepare('INSERT OR IGNORE INTO message_folder_memberships (account_id, provider_message_id, provider_folder_id) VALUES (?, ?, ?)')
+    for (const l of labelIds) add.run(accountId, id, l)
+    return true
+  })()
+}
+
+export function deleteMessage(db: Database.Database, accountId: string, id: string): void {
+  db.prepare('DELETE FROM email_messages WHERE account_id = ? AND provider_message_id = ?').run(accountId, id)
 }
 
 export function saveBody(db: Database.Database, accountId: string, id: string, html: string | null, text: string | null, attachments: number) {

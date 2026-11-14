@@ -1,6 +1,6 @@
 // Sandboxed preload: only fixed, named calls. No channel names or ipcRenderer leak to the page.
 import { contextBridge, ipcRenderer } from 'electron'
-import { IPC, type MailpilotApi } from '../shared/api'
+import { IPC, type MailpilotApi, type MessageAction } from '../shared/api'
 
 const api: MailpilotApi = {
   getInfo: () => ipcRenderer.invoke(IPC.getInfo),
@@ -15,6 +15,8 @@ const api: MailpilotApi = {
     ipcRenderer.invoke(IPC.listMessages, { accountId: String(accountId), labelId: String(labelId) }),
   openMessage: (accountId: string, messageId: string) =>
     ipcRenderer.invoke(IPC.openMessage, { accountId: String(accountId), messageId: String(messageId) }),
+  messageAction: (accountId: string, messageId: string, action: MessageAction) =>
+    ipcRenderer.invoke(IPC.messageAction, { accountId: String(accountId), messageId: String(messageId), action: String(action) }),
 }
 
 contextBridge.exposeInMainWorld('mailpilot', api)

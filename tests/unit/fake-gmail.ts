@@ -13,6 +13,7 @@ export const metadataFixtures = [1, 2, 3, 4, 5].map((i) => fixture<GmailMessage>
 export const fullFixtures = [1, 2, 3, 4].map((i) => fixture<GmailMessage>(`messages.get.full.${i}`).body)
 const NOT_FOUND = fixture('messages.get.missing')
 const EXPIRED = fixture('history.list.expired')
+const INSUFFICIENT_SCOPE = fixture('messages.modify.insufficient_scope')
 
 type HistoryKind = 'messagesAdded' | 'messagesDeleted' | 'labelsAdded' | 'labelsRemoved'
 
@@ -28,6 +29,10 @@ export class FakeGmail {
   failWith: ((path: string) => { status: number; reason?: string } | null) | null = null
   network = true
   token = 'access-1'
+  /** false = a gmail.readonly grant: every change is refused like the recorded 403. */
+  canModify = true
+  /** Request bodies of POSTs, in order. */
+  posts: { path: string; body: unknown }[] = []
 
   constructor(seed: GmailMessage[] = metadataFixtures) {
     for (const m of seed) this.messages.set(m.id, structuredClone(m))
@@ -64,6 +69,20 @@ export class FakeGmail {
 
   private ordered(): GmailMessage[] {
     return [...this.messages.values()].sort((a, b) => Number(b.internalDate) - Number(a.internalDate))
+  }
+
+  /** POST /messages/{id}/modify | trash | untrash. Answers like Gmail: id, threadId and the labels afterwards. */
+  private write(path: string, body: unknown): { status: number; body: unknown } | null {
+    const w = /^\/messages\/([^/]+)\/(modify|trash|untrash)$/.exec(path)
+    if (!w) return null
+    if (!this.canModify) return INSUFFICIENT_SCOPE
+    const m = this.messages.get(decodeURIComponent(w[1]!))
+    if (!m) return NOT_FOUND
+    const b = (body ?? {}) as { addLabelIds?: string[]; removeLabelIds?: string[] }
+    const [add, remove] =
+      w[2] === 'trash' ? [['TRASH'], []] : w[2] === 'untrash' ? [[], ['TRASH']] : [b.addLabelIds ?? [], b.removeLabelIds ?? []]
+    this.relabel(m.id, add.filter((l) => !m.labelIds.includes(l)), remove.filter((l) => m.labelIds.includes(l)))
+    return { status: 200, body: { id: m.id, threadId: m.threadId, labelIds: m.labelIds } }
   }
 
   private respond(path: string, q: URLSearchParams): { status: number; body: unknown } {
@@ -111,7 +130,11 @@ export class FakeGmail {
     const fail = this.failWith?.(path)
     if (init.headers.authorization !== `Bearer ${this.token}`) out = { status: 401, body: { error: { code: 401 } } }
     else if (fail) out = { status: fail.status, body: { error: { code: fail.status, errors: [{ reason: fail.reason ?? 'backendError' }] } } }
-    else out = this.respond(path, url.searchParams)
+    else if (init.method === 'POST') {
+      const body: unknown = init.body ? JSON.parse(init.body) : undefined
+      this.posts.push({ path, body })
+      out = this.write(path, body) ?? NOT_FOUND
+    } else out = this.respond(path, url.searchParams)
     const body = structuredClone(out.body)
     return { ok: out.status < 400, status: out.status, json: async () => body }
   }

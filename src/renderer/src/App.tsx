@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useState } from 'react'
-import type { AccountSummary, AppInfo, LabelSummary, MessageSummary, OpenMessageResult, SyncState } from '../../shared/api'
+import { useCallback, useEffect, useRef, useState } from 'react'
+import { visibleIn, type ActionResult, type AccountSummary, type AppInfo, type LabelSummary, type MessageAction, type MessageSummary, type OpenMessageResult, type SyncState } from '../../shared/api'
 import { Accounts } from './Accounts'
 import { Reader } from './Reader'
 
@@ -10,6 +10,18 @@ const SYNC_TEXT: Record<Exclude<SyncState, 'ok'>, string> = {
   auth_expired: 'Sign-in expired. Reconnect the account to sync.',
   rate_limited: 'Gmail asked us to slow down. Will retry shortly.',
   error: 'Sync failed. Showing saved mail.',
+}
+
+// Gmail did not confirm, so the message is shown as it was. "Not confirmed" rather than "not changed": a request
+// that dropped mid-flight may still have reached Gmail; the next sync shows the real state.
+const ACTION_ERRORS: Record<Extract<ActionResult, { ok: false }>['error'], string> = {
+  needs_permission: 'MailPilot needs permission to change mail: click "Connect Gmail" and sign in to this account again.',
+  not_found: 'This message no longer exists in Gmail.',
+  offline: 'Offline. The change was not confirmed.',
+  auth_expired: 'Sign-in expired. The change was not confirmed.',
+  rate_limited: 'Gmail asked us to slow down. The change was not confirmed; try again in a moment.',
+  error: 'Gmail did not confirm the change.',
+  ok: 'Gmail did not confirm the change.',
 }
 
 function sender(from: string): string {
@@ -35,6 +47,10 @@ export function App() {
   const [syncState, setSyncState] = useState<SyncState>('ok')
   const [selected, setSelected] = useState<string | null>(null)
   const [opened, setOpened] = useState<OpenMessageResult | null>(null)
+  const [acting, setActing] = useState(false)
+  const [actionError, setActionError] = useState<string | null>(null)
+  // Bumped on every selection; an open or action that finishes after the user moved on must not touch the UI.
+  const selection = useRef(0)
 
   useEffect(() => {
     window.mailpilot.getInfo().then(setInfo, () => setError(true))
@@ -73,15 +89,58 @@ export function App() {
     // Sync on account change and on a timer, not on every label switch (sync is intentionally not a dependency).
   }, [accountId])
 
+  /** Sends an action and applies Gmail's answer. Nothing in the UI changes before that answer arrives. */
+  async function send(m: MessageSummary, action: MessageAction): Promise<ActionResult> {
+    let res: ActionResult
+    try {
+      res = await window.mailpilot.messageAction(m.accountId, m.id, action)
+    } catch {
+      res = { ok: false, error: 'error' }
+    }
+    if (res.ok) {
+      const { message, labels } = res
+      // Only update the reader if it still shows this message (the user may have moved on meanwhile).
+      setOpened((prev) => (prev?.ok && prev.message.id === m.id && prev.message.accountId === m.accountId ? { ...prev, message, labels } : prev))
+      await reload()
+    }
+    return res
+  }
+
+  async function act(action: MessageAction) {
+    if (!opened?.ok) return
+    const m = opened.message
+    const mine = selection.current
+    setActing(true)
+    setActionError(null)
+    const res = await send(m, action)
+    if (mine !== selection.current) return // the reader shows another message now
+    setActing(false)
+    if (!res.ok) {
+      setActionError(ACTION_ERRORS[res.error])
+      if (res.error === 'not_found') await reload()
+    } else if (!visibleIn(res.labels, labelId)) {
+      selection.current++
+      setSelected(null) // archived or trashed out of the current label
+      setOpened(null)
+    }
+  }
+
   async function open(m: MessageSummary) {
+    const mine = ++selection.current
     setSelected(m.id)
     setOpened(null)
+    setActing(false)
+    setActionError(null)
+    let res: OpenMessageResult
     try {
-      const res = await window.mailpilot.openMessage(m.accountId, m.id)
-      setOpened(res)
+      res = await window.mailpilot.openMessage(m.accountId, m.id)
     } catch {
-      setOpened({ ok: false, error: 'error' })
+      res = { ok: false, error: 'error' }
     }
+    if (mine !== selection.current) return // a newer selection won
+    setOpened(res)
+    // Opening marks the message read, like Gmail. If Gmail does not confirm, it simply stays unread (bold).
+    if (res.ok && res.message.unread) void send(res.message, 'read')
   }
 
   return (
@@ -157,7 +216,7 @@ export function App() {
 
       <main aria-label="Reading pane" className="flex min-h-0 flex-col">
         {selected ? (
-          <Reader result={opened} />
+          <Reader result={opened} onAction={(a) => void act(a)} acting={acting} actionError={actionError} />
         ) : (
           <div className="p-6">
             <p className="text-neutral-500">Select a message to read it.</p>

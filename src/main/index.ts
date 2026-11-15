@@ -1,4 +1,4 @@
-import { app, BrowserWindow, ipcMain, protocol, safeStorage, session, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, Menu, protocol, safeStorage, session, shell } from 'electron'
 import { join } from 'node:path'
 import { z } from 'zod'
 import { GOOGLE_ENDPOINTS, type Fetch } from '../core/google/oauth'
@@ -11,8 +11,14 @@ import { hasFts5, openDatabase, schemaVersion } from './storage/db'
 import { isAppUrl, isSafeExternalUrl, makeHandler, secureWebPreferences } from './security'
 import { Vault } from './vault'
 
-// Test hook: lets e2e runs use a throwaway profile instead of the real one.
-if (process.env.MAILPILOT_USER_DATA) app.setPath('userData', process.env.MAILPILOT_USER_DATA)
+// The app is shown as "Harbor Mail" (productName) but keeps its original internal name. Electron names the macOS
+// Keychain key behind safeStorage "<app name> Safe Storage" from it, and the data folder follows it, so a new internal
+// name would strand every saved sign-in and the mail cache. Runs first, before anything touches safeStorage or userData.
+const APP_NAME = 'Harbor Mail'
+const INTERNAL_NAME = 'MailPilot'
+app.setName(INTERNAL_NAME)
+// MAILPILOT_USER_DATA is a test hook: e2e runs use a throwaway profile instead of the real one.
+app.setPath('userData', process.env.MAILPILOT_USER_DATA ?? join(app.getPath('appData'), INTERNAL_NAME))
 
 const entryUrl = (): string =>
   process.env.ELECTRON_RENDERER_URL
@@ -45,7 +51,7 @@ function createWindow(): void {
     minWidth: 900,
     minHeight: 560,
     show: false,
-    title: 'MailPilot',
+    title: APP_NAME,
     webPreferences: secureWebPreferences(join(__dirname, '../preload/index.js')),
   })
   win.once('ready-to-show', () => win.show())
@@ -53,6 +59,31 @@ function createWindow(): void {
 }
 
 void app.whenReady().then(() => {
+  // Electron's default menu labels its items with the internal name ("Quit MailPilot"); name them for people instead.
+  app.setAboutPanelOptions({ applicationName: APP_NAME })
+  Menu.setApplicationMenu(
+    Menu.buildFromTemplate([
+      {
+        label: APP_NAME,
+        submenu: [
+          { role: 'about', label: `About ${APP_NAME}` },
+          { type: 'separator' },
+          { role: 'services' },
+          { type: 'separator' },
+          { role: 'hide', label: `Hide ${APP_NAME}` },
+          { role: 'hideOthers' },
+          { role: 'unhide' },
+          { type: 'separator' },
+          { role: 'quit', label: `Quit ${APP_NAME}` },
+        ],
+      },
+      { role: 'fileMenu' },
+      { role: 'editMenu' },
+      { role: 'viewMenu' },
+      { role: 'windowMenu' },
+    ]),
+  )
+
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false))
   session.defaultSession.setPermissionCheckHandler(() => false)
 

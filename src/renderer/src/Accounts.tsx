@@ -48,7 +48,7 @@ export function Accounts({ onChange }: { onChange(accounts: AccountSummary[]): v
   }
 
   async function disconnect(a: AccountSummary) {
-    if (!window.confirm(`Disconnect ${a.email}? MailPilot will sign out of this account and remove its saved sign-in.`)) return
+    if (!window.confirm(`Disconnect ${a.email}? Harbor Mail will sign out of this account and remove its saved sign-in.`)) return
     try {
       await window.mailpilot.disconnectAccount(a.id)
     } catch {

@@ -6,8 +6,8 @@ import { OAuthError } from '../../core/google/oauth'
 const CALLBACK_PATH = '/oauth2/callback'
 
 // Static page: never reflects query parameters back to the browser.
-const DONE_PAGE = `<!doctype html><meta charset="utf-8"><title>MailPilot</title>
-<p style="font:16px system-ui;margin:3em">You can close this tab and return to MailPilot.</p>`
+const DONE_PAGE = `<!doctype html><meta charset="utf-8"><title>Harbor Mail</title>
+<p style="font:16px system-ui;margin:3em">You can close this tab and return to Harbor Mail.</p>`
 
 export interface Loopback {
   redirectUri: string

@@ -97,6 +97,9 @@ Before distributing: the Google Desktop client secret is baked into personal bui
 Developer ID signing, hardened runtime, notarization, Google verification/CASA, Microsoft publisher verification.
 
 ## Known open items
+- Name (2026-11-15): shown as **Harbor Mail** ("MailPilot" is taken by Mindsense's Mail Pilot; Apple/Claris is
+  reportedly testing a Mac app called "Harbor", hence "Harbor Mail"). Internal name stays MailPilot (Keychain key and
+  data folder; see CLAUDE.md). Bundle id unchanged (`local.mailpilot.app`).
 - Local IMAP test server for P3: no Docker/Java on this Mac yet → pick a Node-based fake or install one in P3.
 - Electron fuses: left at defaults so Playwright can drive the packaged app; tighten in P7.
 - Unsigned rebuilds may trigger Keychain access prompts in P2a; ad-hoc signing with a stable identifier mitigates.

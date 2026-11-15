@@ -1,4 +1,8 @@
-# MailPilot — Claude Code Instructions
+# Harbor Mail — Claude Code Instructions
+
+Shown to people as **Harbor Mail** (renamed 2026-11-15). The internal name stays **MailPilot**: `app.setName('MailPilot')`
+keeps the safeStorage Keychain key ("MailPilot Safe Storage") and the data folder; code identifiers (`window.mailpilot`,
+`mailpilot-message:`, `MAILPILOT_*`) keep it too. Never change the internal name without a credential migration.
 
 ## Product
 Build a reliable, local-first macOS desktop email client consolidating real accounts into one unified inbox. Keep architecture portable, but do not claim Windows/Linux support until tested.

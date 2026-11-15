@@ -1,0 +1,20 @@
+{
+  "status": 200,
+  "body": {
+    "setupComplete": true,
+    "instanceName": "OpenInbox",
+    "version": "1.0.0",
+    "storageMode": "r2",
+    "remoteImages": "block",
+    "user": {
+      "id": 100000,
+      "email": "person1@example.com",
+      "name": "Person 1",
+      "role": "owner",
+      "mustChangePassword": false,
+      "totpEnabled": false,
+      "preferences": {},
+      "mfaPending": false
+    }
+  }
+}

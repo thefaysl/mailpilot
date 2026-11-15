@@ -1,12 +1,14 @@
 // Sandboxed preload: only fixed, named calls. No channel names or ipcRenderer leak to the page.
 import { contextBridge, ipcRenderer } from 'electron'
-import { IPC, type MailpilotApi, type MessageAction, type MessageQuery } from '../shared/api'
+import { IPC, type MailpilotApi, type MessageAction, type MessageQuery, type OpenInboxSettings } from '../shared/api'
 
 const api: MailpilotApi = {
   getInfo: () => ipcRenderer.invoke(IPC.getInfo),
   listAccounts: () => ipcRenderer.invoke(IPC.listAccounts),
   checkAccounts: () => ipcRenderer.invoke(IPC.checkAccounts),
   connectGmail: () => ipcRenderer.invoke(IPC.connectGmail),
+  connectOpenInbox: (s: OpenInboxSettings) =>
+    ipcRenderer.invoke(IPC.connectOpenInbox, { server: String(s.server), email: String(s.email), password: String(s.password), code: String(s.code) }),
   // Only a string crosses; main validates it as a UUID.
   disconnectAccount: (id: string) => ipcRenderer.invoke(IPC.disconnectAccount, String(id)),
   syncMail: () => ipcRenderer.invoke(IPC.syncMail),

@@ -3,6 +3,7 @@ export const IPC = {
   listAccounts: 'accounts:list',
   checkAccounts: 'accounts:check',
   connectGmail: 'accounts:connectGmail',
+  connectOpenInbox: 'accounts:connectOpenInbox',
   disconnectAccount: 'accounts:disconnect',
   syncMail: 'mail:sync',
   listLabels: 'mail:listLabels',
@@ -23,9 +24,22 @@ export interface AppInfo {
 
 export type AccountStatus = 'connected' | 'auth_expired'
 
+export type ProviderType = 'gmail' | 'openinbox'
+export const PROVIDER_NAMES: Record<ProviderType, string> = { gmail: 'Gmail', openinbox: 'OpenInbox' }
+
+/** OpenInbox sign-in form. The password is used once to sign in and never stored. */
+export interface OpenInboxSettings {
+  /** e.g. `mail.faysl.shop` or `https://mail.faysl.shop`; https only. */
+  server: string
+  email: string
+  password: string
+  /** 6-digit 2FA or recovery code; empty when not needed. */
+  code: string
+}
+
 export interface AccountSummary {
   id: string
-  provider: 'gmail'
+  provider: ProviderType
   email: string
   status: AccountStatus
 }
@@ -38,6 +52,11 @@ export type ConnectError =
   | 'access_denied'
   | 'timeout'
   | 'network'
+  | 'auth_failed'
+  | 'mfa_required'
+  | 'password_change_required'
+  | 'rate_limited'
+  | 'unsupported_server'
   | 'failed'
 
 export type ConnectResult =
@@ -79,7 +98,7 @@ export interface SyncStatus {
 }
 
 export type OpenMessageResult =
-  | { ok: true; message: MessageSummary; labels: string[]; accountEmail: string; bodyUrl: string | null; attachmentCount: number }
+  | { ok: true; message: MessageSummary; labels: string[]; accountEmail: string; provider: ProviderType; bodyUrl: string | null; attachmentCount: number }
   | { ok: false; error: SyncState | 'not_found' }
 
 /**
@@ -107,6 +126,8 @@ export interface MailpilotApi {
   checkAccounts(): Promise<AccountSummary[]>
   /** Opens Google sign-in in the system browser. A new call cancels a pending one. */
   connectGmail(): Promise<ConnectResult>
+  /** Signs in to an OpenInbox server; answers `mfa_required` when a 2FA code is needed. */
+  connectOpenInbox(settings: OpenInboxSettings): Promise<ConnectResult>
   disconnectAccount(id: string): Promise<void>
   /** Syncs every connected account; resolves when done. */
   syncMail(): Promise<SyncStatus[]>

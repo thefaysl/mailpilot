@@ -1,21 +1,9 @@
 // Gmail message → app records. Shapes follow tests/fixtures/gmail (multipart/alternative, multipart/related
 // with inline attachments, per-part charset). Gmail returns header values already decoded (no RFC 2047 words).
+import type { MessageRecord } from '../provider'
 import type { GmailMessage, GmailPart } from './client'
 
-export interface MessageRecord {
-  id: string
-  threadId: string
-  labelIds: string[]
-  from: string
-  to: string
-  cc: string
-  subject: string
-  snippet: string
-  /** Epoch ms from Gmail's internalDate (receive time), not the sender-controlled Date header. */
-  date: number
-  unread: boolean
-  starred: boolean
-}
+export type { MessageRecord }
 
 export interface MessageBody {
   html: string | null

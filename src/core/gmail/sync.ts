@@ -1,29 +1,11 @@
 // Gmail sync: bounded initial download, then history-based incremental sync. Expired history → download
 // again and replace the account's cache. Every write goes through store.apply() in one transaction together
 // with the new cursor, so a crash or error before apply() leaves the previous state and cursor intact.
-import { GmailError, type GmailClient, type GmailLabel } from './client'
-import { toRecord, type MessageRecord } from './parse'
+import { GmailError, type GmailClient } from './client'
+import type { Changes, MessageRecord, SyncResult, SyncStore } from '../provider'
+import { toRecord } from './parse'
 
-export interface Changes {
-  labels: GmailLabel[]
-  upserts: MessageRecord[]
-  deletes: string[]
-  cursor: string
-  /** Drop this account's cached messages first (expired-history resync), in the same transaction. */
-  replace?: boolean
-}
-
-export interface SyncStore {
-  cursor(): string | null
-  /** Must apply all changes and the cursor atomically. Upserts are idempotent by message id. */
-  apply(changes: Changes): void
-}
-
-export interface SyncResult {
-  kind: 'initial' | 'incremental' | 'resync'
-  upserted: number
-  deleted: number
-}
+export type { Changes, SyncResult, SyncStore }
 
 export const INITIAL_LIMIT = 300
 

@@ -1,0 +1,76 @@
+{
+  "status": 200,
+  "body": {
+    "thread": {
+      "id": 100006,
+      "mailboxId": 100004,
+      "folder": "inbox",
+      "subject": "Subject 1",
+      "snippet": "Snippet 1",
+      "participants": [
+        {
+          "name": "Person 1",
+          "address": "person3@example.com"
+        }
+      ],
+      "messageCount": 1,
+      "unreadCount": 0,
+      "draftCount": 0,
+      "hasAttachments": false,
+      "starred": false,
+      "lastMessageAt": 1790812860000,
+      "lastSentAt": null,
+      "snoozedUntil": null,
+      "assignedTo": null,
+      "labels": []
+    },
+    "messages": [
+      {
+        "id": 100007,
+        "direction": "in",
+        "status": "received",
+        "from": {
+          "name": "Person 1",
+          "address": "person3@example.com"
+        },
+        "to": [
+          {
+            "name": "",
+            "address": "person1@example.com"
+          },
+          {
+            "name": "",
+            "address": "person2@example.com"
+          }
+        ],
+        "cc": [],
+        "bcc": [],
+        "replyTo": null,
+        "deliveredTo": "REDACTED",
+        "subject": "Subject 1",
+        "snippet": "Snippet 1",
+        "sentAt": 1790812800000,
+        "isRead": true,
+        "text": "Body 1",
+        "html": "<p>Body 1</p>",
+        "htmlDeferred": false,
+        "truncated": false,
+        "rawAvailable": true,
+        "auth": {
+          "spf": "pass",
+          "dkim": "pass",
+          "dmarc": "pass"
+        },
+        "fromLogo": null,
+        "spamReason": null,
+        "listUnsubscribe": null,
+        "error": null,
+        "sendAt": null,
+        "messageId": "<m1@example.com>",
+        "attachments": []
+      }
+    ],
+    "notes": [],
+    "canSend": true
+  }
+}

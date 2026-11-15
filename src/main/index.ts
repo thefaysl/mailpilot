@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, Menu, protocol, safeStorage, session, shel
 import { join } from 'node:path'
 import { z } from 'zod'
 import { GOOGLE_ENDPOINTS, type Fetch } from '../core/google/oauth'
+import type { HttpFetch } from '../core/openinbox/client'
 import { IPC, MESSAGE_ACTIONS, MESSAGE_SCHEME, type AppInfo } from '../shared/api'
 import { AccountService } from './accounts'
 import { MailService } from './mail'
@@ -105,6 +106,8 @@ void app.whenReady().then(() => {
     clientId: import.meta.env.MAILPILOT_GOOGLE_CLIENT_ID,
     clientSecret: import.meta.env.MAILPILOT_GOOGLE_CLIENT_SECRET,
     openBrowser: (url) => shell.openExternal(url),
+    // Same bounded fetch; its Response also exposes Set-Cookie (getSetCookie) for OpenInbox sessions.
+    httpFetch: fetchWithTimeout as unknown as HttpFetch,
   })
   const mail = new MailService(db, accounts, fetchWithTimeout)
   session.defaultSession.protocol.handle(
@@ -141,6 +144,20 @@ void app.whenReady().then(() => {
   ipcMain.handle(IPC.listAccounts, makeHandler(IPC.listAccounts, z.undefined(), entryUrl, () => accounts.list()))
   ipcMain.handle(IPC.checkAccounts, makeHandler(IPC.checkAccounts, z.undefined(), entryUrl, () => accounts.check()))
   ipcMain.handle(IPC.connectGmail, makeHandler(IPC.connectGmail, z.undefined(), entryUrl, () => accounts.connectGmail()))
+  ipcMain.handle(
+    IPC.connectOpenInbox,
+    makeHandler(
+      IPC.connectOpenInbox,
+      z.strictObject({
+        server: z.string().min(1).max(253),
+        email: z.email().max(254),
+        password: z.string().min(1).max(512),
+        code: z.string().max(64).regex(/^[A-Za-z0-9-]*$/),
+      }),
+      entryUrl,
+      (s) => accounts.connectOpenInbox(s),
+    ),
+  )
   ipcMain.handle(
     IPC.disconnectAccount,
     makeHandler(IPC.disconnectAccount, accountId, entryUrl, (id) => accounts.disconnect(id)),

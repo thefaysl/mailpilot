@@ -1,21 +1,23 @@
-// Mail reading for connected accounts: sync, list, and open (body fetched + sanitized on first open).
+// Mail for every connected account through the provider contract (src/core/provider.ts): sync, open (body fetched
+// and sanitized on first open) and actions. No provider-specific code paths beyond choosing the session.
 import type Database from 'better-sqlite3'
-import { GMAIL_API, GmailClient, GmailError } from '../core/gmail/client'
-import { performAction } from '../core/gmail/actions'
-import { extractBody } from '../core/gmail/parse'
-import { syncGmail } from '../core/gmail/sync'
-import { OAuthError, type Fetch } from '../core/google/oauth'
+import { GMAIL_API, GmailClient } from '../core/gmail/client'
+import { gmailSession } from '../core/gmail/session'
+import type { Fetch } from '../core/google/oauth'
+import { openInboxSession } from '../core/openinbox/session'
+import { errorCode, type MailSession } from '../core/provider'
 import type { ActionResult, MessageAction, OpenMessageResult, SyncState, SyncStatus } from '../shared/api'
 import { AuthExpiredError, type AccountService } from './accounts'
-import { applyLabels, deleteMessage, getMessage, gmailStore, saveBody } from './mail-store'
+import { applyLabels, deleteMessage, getMessage, mailStore, saveBody } from './mail-store'
 import { messageUrl } from './message-protocol'
 import { sanitizeEmailHtml } from './sanitize'
 
 export function syncStateOf(e: unknown): SyncState {
   if (e instanceof AuthExpiredError) return 'auth_expired'
-  if ((e instanceof GmailError || e instanceof OAuthError) && e.code === 'network') return 'offline'
-  if (e instanceof GmailError && e.code === 'rate_limited') return 'rate_limited'
-  if (e instanceof GmailError && e.code === 'unauthorized') return 'auth_expired'
+  const code = errorCode(e)
+  if (code === 'network') return 'offline'
+  if (code === 'rate_limited') return 'rate_limited'
+  if (code === 'unauthorized') return 'auth_expired'
   return 'error'
 }
 
@@ -40,16 +42,56 @@ export class MailService {
     try {
       return await fn()
     } catch (e) {
-      if (!(e instanceof GmailError && e.code === 'unauthorized')) throw e
+      if (errorCode(e) !== 'unauthorized') throw e
       this.accounts.invalidateAccessToken(accountId)
       return fn()
+    }
+  }
+
+  /**
+   * OpenInbox mailboxes already owned by a connected login on the same server that was connected earlier: one login
+   * syncs each mailbox, so a mailbox visible to two of your logins shows once. Ownership is the earlier login's cursor.
+   */
+  private claimedBefore(accountId: string): Set<string> {
+    const originOf = (id: string) =>
+      ((this.db.prepare('SELECT provider_account_id AS p FROM email_accounts WHERE id = ?').get(id) as { p: string } | undefined)?.p ?? '')
+        .split(' at ')
+        .pop()
+    const logins = this.accounts.list().filter((a) => a.provider === 'openinbox')
+    const origin = originOf(accountId)
+    const claimed = new Set<string>()
+    for (const a of logins.slice(0, logins.findIndex((a) => a.id === accountId))) {
+      if (a.status !== 'connected' || originOf(a.id) !== origin) continue
+      for (const k of Object.keys(JSON.parse(mailStore(this.db, a.id).cursor() ?? '{}') as object)) claimed.add(k)
+    }
+    return claimed
+  }
+
+  /** Runs `fn` with the account's provider session (the provider contract), with each provider's auth handling. */
+  private async withSession<T>(accountId: string, fn: (s: MailSession) => Promise<T>): Promise<T> {
+    const account = this.accounts.list().find((a) => a.id === accountId)
+    if (account?.provider !== 'openinbox') return this.withAuthRetry(accountId, () => fn(gmailSession(this.client(accountId))))
+    const client = this.accounts.openInboxClient(accountId)
+    try {
+      return await fn(openInboxSession(client, { exclude: this.claimedBefore(accountId) }))
+    } catch (e) {
+      // OpenInbox sessions cannot be refreshed without the password, which is never stored: sign in again.
+      if (errorCode(e) === 'unauthorized') this.accounts.markAuthExpired(accountId)
+      throw e
+    } finally {
+      // The server extends the session while it is used; keep the newest cookies (the account may be gone meanwhile).
+      try {
+        this.accounts.saveOpenInboxCookies(accountId, client.cookies)
+      } catch {
+        // disconnected while syncing: nothing to save
+      }
     }
   }
 
   private syncOne(accountId: string): Promise<SyncStatus> {
     const existing = this.running.get(accountId)
     if (existing) return existing // a sync for this account is already in flight; share it
-    const run = this.withAuthRetry(accountId, () => syncGmail(this.client(accountId), gmailStore(this.db, accountId)))
+    const run = this.withSession(accountId, (s) => s.sync(mailStore(this.db, accountId)))
       .then((): SyncStatus => ({ accountId, state: 'ok' }))
       .catch((e: unknown): SyncStatus => ({ accountId, state: syncStateOf(e) }))
       .finally(() => this.running.delete(accountId))
@@ -57,12 +99,21 @@ export class MailService {
     return run
   }
 
+  /**
+   * Gmail accounts sync in parallel. OpenInbox logins sync one after another in connection order, so the first login
+   * that can see a shared mailbox owns it before the next one looks. One failing account never stops the others.
+   */
   async syncAll(): Promise<SyncStatus[]> {
-    return Promise.all(
-      this.accounts
-        .list()
-        .map((a) => (a.status === 'auth_expired' ? Promise.resolve<SyncStatus>({ accountId: a.id, state: 'auth_expired' }) : this.syncOne(a.id))),
-    )
+    const list = this.accounts.list()
+    const one = (a: (typeof list)[number]) =>
+      a.status === 'auth_expired' ? Promise.resolve<SyncStatus>({ accountId: a.id, state: 'auth_expired' }) : this.syncOne(a.id)
+    const openInbox: SyncStatus[] = []
+    const inOrder = (async () => {
+      for (const a of list.filter((a) => a.provider === 'openinbox')) openInbox.push(await one(a))
+    })()
+    const [gmail] = await Promise.all([Promise.all(list.filter((a) => a.provider !== 'openinbox').map(one)), inOrder])
+    const all = [...gmail, ...openInbox]
+    return list.map((a) => all.find((s) => s.accountId === a.id)!)
   }
 
   async openMessage(accountId: string, messageId: string): Promise<OpenMessageResult> {
@@ -72,13 +123,13 @@ export class MailService {
     let { bodyHtml, bodyText, attachmentCount } = cached
     if (bodyHtml === null && bodyText === null) {
       try {
-        const body = extractBody(await this.withAuthRetry(accountId, () => this.client(accountId).full(messageId)))
+        const body = await this.withSession(accountId, (s) => s.body(messageId))
         bodyHtml = body.html === null ? null : sanitizeEmailHtml(body.html).html
         bodyText = body.text
-        attachmentCount = body.attachments.length
+        attachmentCount = body.attachmentCount
         saveBody(this.db, accountId, messageId, bodyHtml, bodyText ?? (bodyHtml === null ? '' : null), attachmentCount)
       } catch (e) {
-        if (e instanceof GmailError && e.code === 'not_found') return { ok: false, error: 'not_found' }
+        if (errorCode(e) === 'not_found') return { ok: false, error: 'not_found' }
         return { ok: false, error: syncStateOf(e) }
       }
     }
@@ -87,13 +138,14 @@ export class MailService {
       message: cached.summary,
       labels: cached.labels,
       accountEmail: account.email,
+      provider: account.provider,
       bodyUrl: bodyHtml !== null || bodyText ? messageUrl(accountId, messageId) : null,
       attachmentCount: attachmentCount ?? 0,
     }
   }
 
   /**
-   * Changes the message at Gmail first; the cache is updated only from Gmail's answer. Actions on the same message are
+   * Changes the message at the provider first; the cache is updated only from the provider's answer. Actions on the same message are
    * sent one after another (e.g. mark-read on open, then a quick Star), so the last answer is always the newest state.
    */
   act(accountId: string, messageId: string, action: MessageAction): Promise<ActionResult> {
@@ -114,17 +166,17 @@ export class MailService {
       return { ok: false, error: 'not_found' }
     }
     try {
-      const changed = await this.withAuthRetry(accountId, () => performAction(this.client(accountId), messageId, action))
-      const now = applyLabels(this.db, accountId, messageId, changed.labelIds) && getMessage(this.db, accountId, messageId)
-      // Gmail applied the change but the local copy vanished meanwhile (a sync removed it): nothing left to show.
+      const labels = await this.withSession(accountId, (s) => s.act(messageId, action))
+      const now = applyLabels(this.db, accountId, messageId, labels) && getMessage(this.db, accountId, messageId)
+      // The provider applied the change but the local copy vanished meanwhile (a sync removed it): nothing left to show.
       if (!now) return { ok: false, error: 'not_found' }
       return { ok: true, message: now.summary, labels: now.labels }
     } catch (e) {
-      if (e instanceof GmailError && e.code === 'not_found') {
-        deleteMessage(this.db, accountId, messageId) // gone at Gmail: drop the stale copy
+      if (errorCode(e) === 'not_found') {
+        deleteMessage(this.db, accountId, messageId) // gone at the provider: drop the stale copy
         return { ok: false, error: 'not_found' }
       }
-      if (e instanceof GmailError && e.code === 'insufficient_scope') return { ok: false, error: 'needs_permission' }
+      if (errorCode(e) === 'insufficient_scope') return { ok: false, error: 'needs_permission' }
       return { ok: false, error: syncStateOf(e) }
     }
   }

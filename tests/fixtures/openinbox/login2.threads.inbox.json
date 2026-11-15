@@ -1,0 +1,31 @@
+{
+  "status": 200,
+  "body": {
+    "threads": [
+      {
+        "id": 100006,
+        "mailboxId": 100004,
+        "folder": "inbox",
+        "subject": "Subject 1",
+        "snippet": "Snippet 1",
+        "participants": [
+          {
+            "name": "Person 1",
+            "address": "person3@example.com"
+          }
+        ],
+        "messageCount": 1,
+        "unreadCount": 0,
+        "draftCount": 0,
+        "hasAttachments": false,
+        "starred": false,
+        "lastMessageAt": 1790812860000,
+        "lastSentAt": null,
+        "snoozedUntil": null,
+        "assignedTo": null,
+        "labels": []
+      }
+    ],
+    "nextCursor": null
+  }
+}

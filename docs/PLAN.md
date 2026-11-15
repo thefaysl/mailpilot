@@ -68,10 +68,16 @@ API, so left out unless upgraded to Mail Lite). Split:
   date with source-account badges, filters by account/unread/starred, per-account labels, independent per-account
   sync. Accept: merged ordering and filter tests; provider-ID collision across accounts; one failing account never
   blocks the others; packaged test of the merged view.
-- **P3b — Domain mail over IMAP + shared contract.** Revive the parked branch `p3a-imap-read` (TLS-only connect, form,
-  in-repo fake IMAP server), add UIDVALIDITY/UID sync, bodies, IDLE with polling fallback; extract the provider
-  contract from Gmail + IMAP; IMAP joins "All inboxes". Accept: both adapters pass one shared contract suite;
-  UIDVALIDITY reset test against the local IMAP test server.
+- **P3b — Domain mail via OpenInbox + shared contract** (changed 2026-11-15). The owner's `faysl.shop` mail is
+  hosted on their own OpenInbox deployment (Cloudflare Worker + D1): an HTTPS JSON API with session-cookie + CSRF
+  login and optional 2FA, thread-based, no IMAP/POP/SMTP. So P3b adds an **OpenInbox adapter**: sign-in (session
+  cookies in the vault, password never stored), thread sync driven by polling `/sync` (free-tier D1 budget: never
+  poll thread lists), bodies sanitized as P2b, thread actions; then extracts the provider contract from Gmail +
+  OpenInbox; OpenInbox threads join "All inboxes". Accept: both adapters pass one shared contract suite; CSRF and
+  expired-session handling against an in-repo fake OpenInbox server; API drift (schema mismatch) fails safe.
+  IMAP stays parked on branch `p3a-imap-read` (no IMAP account needed).
+- **P3c — UI kit and brand** (added 2026-11-15): apply the owner's UI kit and the brand kit in `brand/` (Dock icon,
+  Inter font, tokens, light/dark) before P4b, so compose is built once on the final design.
 
 ### P4 — Write operations (Gmail only while IMAP is parked)
 Split (2026-11-14): **P4a** (done) read/unread (mark read on open), star, archive, trash/untrash; scope `gmail.readonly` →
@@ -81,7 +87,11 @@ archive/trash, drafts, on-demand attachments with path-traversal-safe filenames.
 Accept: test fails if UI shows "sent" before the provider returns an ID; network drop mid-send → "unknown", never
 "sent"; drafts/outbox survive a migration; malicious attachment names stay inside the attachments dir.
 
-### P5 — Microsoft Graph
+### 1.0 target (decided 2026-11-15)
+Harbor Mail 1.0 is for the owner and a few people, on macOS. Required: P3b, P3c, P4b, P6, P7 (signed + notarized,
+installer, update path, setup notes for friends). Outlook (P5) comes after 1.0. Zoho stays out (free plan).
+
+### P5 — Microsoft Graph (after 1.0)
 Read + write via the same contract, delta sync with opaque delta links, expired delta recovery, 429/Retry-After.
 Accept: passes the shared contract suite; throttling and expired-delta fixture tests.
 
@@ -92,7 +102,7 @@ Accept: Playwright offline test with network stubbed; 50k-message list renders a
 budget (set in P6 from a measured baseline); keymap test covers every triage action; cache wipe preserves
 drafts/outbox/settings.
 
-### P7 — Release (only if distributing)
+### P7 — Release (required for 1.0: the owner + a few people)
 Before distributing: the Google Desktop client secret is baked into personal builds (see `docs/phases/P2a.md`); revisit.
 Developer ID signing, hardened runtime, notarization, Google verification/CASA, Microsoft publisher verification.
 

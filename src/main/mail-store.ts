@@ -1,9 +1,10 @@
 // SQLite side of the mail cache. Every query is scoped by account_id: provider IDs are not globally unique.
 import type Database from 'better-sqlite3'
-import type { Changes, SyncStore } from '../core/gmail/sync'
+import type { Changes, SyncStore } from '../core/provider'
 import type { LabelSummary, MessageQuery, MessageSummary } from '../shared/api'
 
-export function gmailStore(db: Database.Database, accountId: string): SyncStore {
+/** The cache behind every provider's sync (the SyncStore of the provider contract), scoped to one account. */
+export function mailStore(db: Database.Database, accountId: string): SyncStore {
   const upsertMsg = db.prepare(
     `INSERT INTO email_messages (account_id, provider_message_id, provider_thread_id, from_header, to_header, cc_header,
        subject, snippet, received_at, unread, starred)
@@ -11,7 +12,11 @@ export function gmailStore(db: Database.Database, accountId: string): SyncStore 
      ON CONFLICT (account_id, provider_message_id) DO UPDATE SET
        provider_thread_id = excluded.provider_thread_id, from_header = excluded.from_header, to_header = excluded.to_header,
        cc_header = excluded.cc_header, subject = excluded.subject, snippet = excluded.snippet,
-       received_at = excluded.received_at, unread = excluded.unread, starred = excluded.starred`,
+       received_at = excluded.received_at, unread = excluded.unread, starred = excluded.starred,
+       -- A thread that got a newer message (OpenInbox) has a stale cached body: drop it so it is read again on open.
+       body_html = CASE WHEN excluded.received_at > email_messages.received_at THEN NULL ELSE email_messages.body_html END,
+       body_text = CASE WHEN excluded.received_at > email_messages.received_at THEN NULL ELSE email_messages.body_text END,
+       attachment_count = CASE WHEN excluded.received_at > email_messages.received_at THEN NULL ELSE email_messages.attachment_count END`,
   )
   const clearMemberships = db.prepare('DELETE FROM message_folder_memberships WHERE account_id = ? AND provider_message_id = ?')
   const addMembership = db.prepare(
@@ -26,6 +31,7 @@ export function gmailStore(db: Database.Database, accountId: string): SyncStore 
   )
 
   const clearMessages = db.prepare('DELETE FROM email_messages WHERE account_id = ?')
+  const keepOnly = db.prepare('DELETE FROM email_messages WHERE account_id = ? AND provider_message_id NOT IN (SELECT value FROM json_each(?))')
 
   const apply = db.transaction((c: Changes) => {
     if (c.replace) clearMessages.run(accountId)
@@ -37,6 +43,7 @@ export function gmailStore(db: Database.Database, accountId: string): SyncStore 
       for (const l of m.labelIds) addMembership.run(accountId, m.id, l)
     }
     for (const id of c.deletes) deleteMsg.run(accountId, id)
+    if (c.keepOnly) keepOnly.run(accountId, JSON.stringify(c.keepOnly))
     setCursor.run(accountId, c.cursor, new Date().toISOString())
   })
 
@@ -49,7 +56,7 @@ export function gmailStore(db: Database.Database, accountId: string): SyncStore 
 }
 
 // Labels shown in the sidebar: the useful system ones first, then the user's own labels.
-const SYSTEM_ORDER = ['INBOX', 'STARRED', 'IMPORTANT', 'SENT', 'DRAFT', 'SPAM', 'TRASH']
+const SYSTEM_ORDER = ['INBOX', 'STARRED', 'IMPORTANT', 'SENT', 'ARCHIVE', 'DRAFT', 'SPAM', 'TRASH']
 
 export function listLabels(db: Database.Database, accountId: string): LabelSummary[] {
   const rows = db

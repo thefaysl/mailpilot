@@ -1,0 +1,24 @@
+{
+  "status": 200,
+  "body": [
+    {
+      "id": 100001,
+      "address": "person1@example.com",
+      "displayName": "Person 1",
+      "kind": "personal",
+      "canSend": true,
+      "signature": "REDACTED",
+      "state": 0,
+      "addresses": [
+        {
+          "id": 100002,
+          "address": "person1@example.com",
+          "isPrimary": true,
+          "displayName": null
+        }
+      ],
+      "labels": [],
+      "unread": {}
+    }
+  ]
+}

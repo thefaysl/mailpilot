@@ -6,7 +6,7 @@ import { syncGmail } from '../../src/core/gmail/sync'
 import type { Fetch } from '../../src/core/google/oauth'
 import type { AccountService } from '../../src/main/accounts'
 import { MailService } from '../../src/main/mail'
-import { applyLabels, gmailStore, queryMessages } from '../../src/main/mail-store'
+import { applyLabels, mailStore, queryMessages } from '../../src/main/mail-store'
 import { openDatabase } from '../../src/main/storage/db'
 import type { MessageQuery } from '../../src/shared/api'
 import { FakeGmail, metadataFixtures } from './fake-gmail'
@@ -26,7 +26,7 @@ function addAccount(): string {
 
 /** A mailbox whose messages arrive at the given clone numbers (clone n is dated base + n seconds). */
 const mailbox = (...ns: number[]) => new FakeGmail(ns.map((n) => FakeGmail.clone(metadataFixtures[0]!, n)))
-const sync = (g: FakeGmail, accountId: string) => syncGmail(new GmailClient(g.fetch, async () => g.token), gmailStore(db, accountId))
+const sync = (g: FakeGmail, accountId: string) => syncGmail(new GmailClient(g.fetch, async () => g.token), mailStore(db, accountId))
 const q = (over: Partial<MessageQuery> = {}): MessageQuery => ({ accountId: null, labelId: 'INBOX', unreadOnly: false, starredOnly: false, ...over })
 
 beforeEach(() => {

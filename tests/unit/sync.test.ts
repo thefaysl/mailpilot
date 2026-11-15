@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { GmailClient } from '../../src/core/gmail/client'
 import { syncGmail } from '../../src/core/gmail/sync'
-import { gmailStore, listLabels, listMessages } from '../../src/main/mail-store'
+import { mailStore, listLabels, listMessages } from '../../src/main/mail-store'
 import { openDatabase } from '../../src/main/storage/db'
 import { FakeGmail, metadataFixtures } from './fake-gmail'
 
@@ -19,9 +19,9 @@ function addAccount(): string {
 
 const count = (accountId: string) =>
   (db.prepare('SELECT count(*) AS n FROM email_messages WHERE account_id = ?').get(accountId) as { n: number }).n
-const cursor = (accountId: string) => gmailStore(db, accountId).cursor()
+const cursor = (accountId: string) => mailStore(db, accountId).cursor()
 const run = (g: FakeGmail, accountId: string, limit?: number) =>
-  syncGmail(new GmailClient(g.fetch, async () => g.token), gmailStore(db, accountId), limit)
+  syncGmail(new GmailClient(g.fetch, async () => g.token), mailStore(db, accountId), limit)
 
 beforeEach(() => {
   db = openDatabase(':memory:')

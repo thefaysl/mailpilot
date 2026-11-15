@@ -38,8 +38,8 @@ Inspect repo/docs first. Implement one milestone at a time. State plan before ed
 
 ## Order
 Follow `docs/PLAN.md` (supersedes the old 8-milestone order): Day 0 → P1 skeleton + packaging proof →
-P2a Gmail sign-in → P2b Gmail read → P4a Gmail actions → P3a unified inbox (Gmail) → P3b domain mail over IMAP + shared contract → P4b compose/send →
-P5 Microsoft Graph → P6 hardening → P7 release (only if distributing). Each phase ships `docs/phases/PN.md`
+P2a Gmail sign-in → P2b Gmail read → P4a Gmail actions → P3a unified inbox (Gmail) → P3b domain mail via OpenInbox + shared contract → P3c UI kit → P4b compose/send →
+P6 hardening → P7 release (1.0: owner + a few people) → P5 Microsoft Graph (after 1.0). Each phase ships `docs/phases/PN.md`
 with command-level acceptance checks for Codex review.
 
 Code in `src/core/` must stay portable (no `electron`, `node:*` or DOM imports) for a future mobile app.

@@ -2,6 +2,7 @@
 // reference; tokens live only in the vault.
 import type Database from 'better-sqlite3'
 import { randomUUID } from 'node:crypto'
+import { z } from 'zod'
 import {
   authorizationUrl,
   exchangeCode,
@@ -14,7 +15,8 @@ import {
   type OAuthEndpoints,
   type Tokens,
 } from '../core/google/oauth'
-import type { AccountSummary, ConnectError, ConnectResult } from '../shared/api'
+import { OpenInboxClient, OpenInboxError, serverOrigin, type HttpFetch, type OpenInboxCookies } from '../core/openinbox/client'
+import type { AccountSummary, ConnectError, ConnectResult, OpenInboxSettings, ProviderType } from '../shared/api'
 import { startLoopback, type Loopback } from './auth/loopback'
 import type { Vault } from './vault'
 
@@ -28,6 +30,8 @@ export interface AccountDeps {
   clientSecret?: string
   openBrowser(url: string): Promise<void>
   loopbackTimeoutMs?: number
+  /** For OpenInbox: like `fetch`, but the response also exposes Set-Cookie headers. */
+  httpFetch?: HttpFetch
   now?: () => number
 }
 
@@ -39,9 +43,17 @@ export class AuthExpiredError extends Error {
 
 interface Row {
   id: string
+  provider_type: ProviderType
   email_address: string
   connection_status: 'connected' | 'auth_expired'
   credential_ref: string
+}
+
+/** What the vault keeps for an OpenInbox account: the server and its session cookies. Never the password. */
+interface SavedOpenInbox {
+  origin: string
+  email: string
+  cookies: OpenInboxCookies
 }
 
 const EXPIRY_SKEW_MS = 60_000
@@ -58,9 +70,9 @@ export class AccountService {
 
   list(): AccountSummary[] {
     const rows = this.d.db
-      .prepare('SELECT id, email_address, connection_status FROM email_accounts ORDER BY created_at')
+      .prepare('SELECT id, provider_type, email_address, connection_status FROM email_accounts ORDER BY created_at')
       .all() as Row[]
-    return rows.map((r) => ({ id: r.id, provider: 'gmail', email: r.email_address, status: r.connection_status }))
+    return rows.map((r) => ({ id: r.id, provider: r.provider_type, email: r.email_address, status: r.connection_status }))
   }
 
   async connectGmail(): Promise<ConnectResult> {
@@ -101,7 +113,7 @@ export class AccountService {
         { clientId: this.d.clientId, clientSecret: this.d.clientSecret, code, codeVerifier: verifier, redirectUri: loopback.redirectUri },
         this.now(),
       )
-      return { ok: true, account: this.save(identity.sub, identity.email, tokens) }
+      return { ok: true, account: this.save('gmail', identity.sub, identity.email, JSON.stringify(tokens)) }
     } catch (e) {
       const code = e instanceof OAuthError ? e.code : ''
       if (PASSTHROUGH.includes(code as ConnectError)) return { ok: false, error: code as ConnectError }
@@ -113,30 +125,84 @@ export class AccountService {
     }
   }
 
-  /** Reconnecting the same Google account updates its row instead of adding a duplicate. */
-  private save(sub: string, email: string, tokens: Tokens): AccountSummary {
+  /**
+   * Signs in to an OpenInbox server (the owner's domain mail). Only the session cookies are saved, encrypted in the
+   * vault; the password is used for this one login and never stored. A 2FA account first answers `mfa_required`;
+   * the form then asks for the code and calls again with it.
+   */
+  async connectOpenInbox(s: OpenInboxSettings): Promise<ConnectResult> {
+    const origin = serverOrigin(s.server)
+    if (!origin) return { ok: false, error: 'failed', detail: 'server_url' }
+    if (!this.d.vault.available) return { ok: false, error: 'secure_storage_unavailable' }
+    if (!this.d.httpFetch) return { ok: false, error: 'not_configured' }
+    const client = new OpenInboxClient(origin, this.d.httpFetch)
+    try {
+      await client.login(s.email.trim(), s.password, s.code || undefined)
+    } catch (e) {
+      const code = e instanceof OpenInboxError ? e.code : 'failed'
+      if (code === 'unauthorized') return { ok: false, error: 'auth_failed' }
+      if (code === 'mfa_required' || code === 'password_change_required' || code === 'rate_limited' || code === 'unsupported_server' || code === 'network') {
+        return { ok: false, error: code }
+      }
+      return { ok: false, error: 'failed', detail: code.replace(/[^a-z0-9_]/g, '') }
+    }
+    const email = s.email.trim()
+    const saved: SavedOpenInbox = { origin, email, cookies: client.cookies }
+    // The login is sent as typed (the server decides case rules); the account key is lowercased so a reconnect matches.
+    return { ok: true, account: this.save('openinbox', `${email.toLowerCase()} at ${origin}`, email, JSON.stringify(saved)) }
+  }
+
+  /** Reconnecting the same account updates its row instead of adding a duplicate. */
+  private save(provider: ProviderType, providerAccountId: string, email: string, secret: string): AccountSummary {
     const ts = new Date(this.now()).toISOString()
     const existing = this.d.db
-      .prepare("SELECT id, credential_ref FROM email_accounts WHERE provider_type = 'gmail' AND provider_account_id = ?")
-      .get(sub) as Pick<Row, 'id' | 'credential_ref'> | undefined
+      .prepare('SELECT id, credential_ref FROM email_accounts WHERE provider_type = ? AND provider_account_id = ?')
+      .get(provider, providerAccountId) as Pick<Row, 'id' | 'credential_ref'> | undefined
     const id = existing?.id ?? randomUUID()
     const ref = existing?.credential_ref ?? randomUUID()
     // Write the secret first: a crash between the two steps leaves an orphan file, never a row without a credential.
-    this.d.vault.put(ref, JSON.stringify(tokens))
+    this.d.vault.put(ref, secret)
     this.d.db
       .prepare(
         `INSERT INTO email_accounts (id, provider_type, provider_account_id, email_address, connection_status, credential_ref, created_at, updated_at)
-         VALUES (?, 'gmail', ?, ?, 'connected', ?, ?, ?)
+         VALUES (?, ?, ?, ?, 'connected', ?, ?, ?)
          ON CONFLICT (provider_type, provider_account_id)
          DO UPDATE SET email_address = excluded.email_address, connection_status = 'connected', updated_at = excluded.updated_at`,
       )
-      .run(id, sub, email, ref, ts, ts)
-    return { id, provider: 'gmail', email, status: 'connected' }
+      .run(id, provider, providerAccountId, email, ref, ts, ts)
+    return { id, provider, email, status: 'connected' }
+  }
+
+  /**
+   * An OpenInbox client carrying the account's saved session. Call `saveOpenInboxCookies` after using it, since the
+   * server extends the session as it is used. A missing credential or an expired account throws AuthExpiredError.
+   */
+  openInboxClient(id: string): OpenInboxClient {
+    const row = this.row(id)
+    if (row.provider_type !== 'openinbox' || !this.d.httpFetch) throw new Error('Not an OpenInbox account')
+    const raw = row.connection_status === 'connected' ? this.d.vault.get(row.credential_ref) : null
+    if (!raw) {
+      this.setStatus(id, 'auth_expired')
+      throw new AuthExpiredError()
+    }
+    const s = JSON.parse(raw) as SavedOpenInbox
+    return new OpenInboxClient(s.origin, this.d.httpFetch, s.cookies)
+  }
+
+  saveOpenInboxCookies(id: string, cookies: OpenInboxCookies): void {
+    const row = this.row(id)
+    const raw = this.d.vault.get(row.credential_ref)
+    if (raw) this.d.vault.put(row.credential_ref, JSON.stringify({ ...(JSON.parse(raw) as SavedOpenInbox), cookies }))
+  }
+
+  /** The provider rejected the saved sign-in (e.g. the OpenInbox session ended). */
+  markAuthExpired(id: string): void {
+    this.setStatus(id, 'auth_expired')
   }
 
   private row(id: string): Row {
     const row = this.d.db
-      .prepare('SELECT id, email_address, connection_status, credential_ref FROM email_accounts WHERE id = ?')
+      .prepare('SELECT id, provider_type, email_address, connection_status, credential_ref FROM email_accounts WHERE id = ?')
       .get(id) as Row | undefined
     if (!row) throw new Error('Unknown account')
     return row
@@ -151,6 +217,7 @@ export class AccountService {
   /** Returns a valid access token, refreshing if needed. Revoked/expired grants mark the account auth_expired. */
   async accessToken(id: string): Promise<string> {
     const row = this.row(id)
+    if (row.provider_type !== 'gmail') throw new Error('Not a Gmail account')
     if (row.connection_status === 'auth_expired') throw new AuthExpiredError()
     const raw = this.d.vault.get(row.credential_ref)
     if (!raw) {
@@ -188,18 +255,25 @@ export class AccountService {
   /** Checks every connected account. Network failures leave the status unchanged (offline is not expired). */
   async check(): Promise<AccountSummary[]> {
     for (const a of this.list()) {
-      if (a.status !== 'connected') continue
+      if (a.status !== 'connected' || a.provider !== 'gmail') continue // OpenInbox sessions are checked by sync
       await this.accessToken(a.id).catch(() => undefined)
     }
     return this.list()
   }
 
-  /** Revokes at Google (best effort, e.g. offline), then deletes the credential and the account row. */
+  /**
+   * Signs out at the provider (best effort, e.g. offline): revokes the Google grant, or ends the OpenInbox session.
+   * Then deletes the credential and the account row.
+   */
   async disconnect(id: string): Promise<void> {
     const row = this.row(id)
     const raw = this.d.vault.available ? this.d.vault.get(row.credential_ref) : null
-    if (raw) {
+    if (raw && row.provider_type === 'gmail') {
       await revokeToken(this.d.fetch, this.d.endpoints, (JSON.parse(raw) as Tokens).refreshToken).catch(() => undefined)
+    }
+    if (raw && row.provider_type === 'openinbox' && this.d.httpFetch) {
+      const s = JSON.parse(raw) as SavedOpenInbox
+      await new OpenInboxClient(s.origin, this.d.httpFetch, s.cookies).post('/auth/logout', z.unknown()).catch(() => undefined)
     }
     this.d.vault.delete(row.credential_ref)
     this.d.db.prepare('DELETE FROM email_accounts WHERE id = ?').run(id)

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { redacted, scrub, scrubMessage } from '../../scripts/gmail-scrub.mjs'
+import * as oi from '../../scripts/openinbox-scrub.mjs'
 
 const b64 = (s: string) => Buffer.from(s).toString('base64url')
 
@@ -38,5 +39,28 @@ describe('fixture scrubber', () => {
     const out = JSON.stringify(scrub(err('Mailbox owner@private.example id 19a2b3c4 not found'), 'x'))
     expect(out).not.toMatch(/private|19a2b3c4/)
     expect(out).toContain('REDACTED')
+  })
+})
+
+describe('OpenInbox fixture scrubber', () => {
+  it('replaces addresses, names, subjects, bodies, file and label names; keeps enums; orders times and ids; redacts unknowns', () => {
+    const thread = {
+      thread: { id: 120097890412999, mailboxId: 120097890412792, subject: 'Secret plans', participants: [{ name: 'Real Person', address: 'real@private.example' }], lastMessageAt: 1794000000000, unreadCount: 1, starred: true, folder: 'inbox', labels: [7] },
+      messages: [
+        { id: 51, direction: 'in', status: 'received', from: { name: 'Real Person', address: 'real@private.example' }, to: [{ address: 'me@private.example' }], subject: 'Secret plans', text: 'secret body', html: '<p>secret body</p>', sentAt: 1794000000000, auth: { spf: 'pass', dkim: 'pass', dmarc: 'pass' }, messageId: '<secret@private.example>', attachments: [{ id: 9, filename: 'Secret Contract.pdf', size: 10, contentType: 'application/pdf' }], newField: 'secret-new' },
+        { id: 50, direction: 'in', sentAt: 1793000000000, from: 'Plain <other@private.example>' },
+      ],
+    }
+    const mailboxes = [{ id: 120097890412792, address: 'me@private.example', displayName: 'Secret Name', kind: 'personal', canSend: true, state: 42, labels: [{ id: 7, name: 'Secret Label', color: 'slate' }] }]
+    const out = oi.resolve({ t: oi.scrub(thread), m: oi.scrub(mailboxes) }) as { t: { messages: { id: number; sentAt: number; auth: object }[]; thread: { folder: string } }; m: { kind: string; state: number }[] }
+    const json = JSON.stringify(out)
+    expect(json).not.toMatch(/secret|private|Real Person/i)
+    expect(json).toContain('Person 1')
+    expect(out.t.thread.folder).toBe('inbox')
+    expect(out.m[0]).toMatchObject({ kind: 'personal', state: 42 })
+    expect(out.t.messages[0]!.auth).toEqual({ spf: 'pass', dkim: 'pass', dmarc: 'pass' })
+    expect(out.t.messages[0]!.sentAt > out.t.messages[1]!.sentAt).toBe(true)
+    expect(out.t.messages[0]!.id > out.t.messages[1]!.id).toBe(true)
+    expect([...oi.redacted]).toContain('response.messages[].newField')
   })
 })

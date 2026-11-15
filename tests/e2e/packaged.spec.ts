@@ -55,7 +55,7 @@ test('renderer has no Node or Electron access', async () => {
   expect(globals).toEqual({
     require: 'undefined',
     process: 'undefined',
-    apiKeys: ['getInfo', 'listAccounts', 'checkAccounts', 'connectGmail', 'disconnectAccount', 'syncMail', 'listLabels', 'listMessages', 'openMessage', 'messageAction'],
+    apiKeys: ['getInfo', 'listAccounts', 'checkAccounts', 'connectGmail', 'connectOpenInbox', 'disconnectAccount', 'syncMail', 'listLabels', 'listMessages', 'openMessage', 'messageAction'],
   })
 })
 

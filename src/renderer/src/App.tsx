@@ -20,20 +20,20 @@ const SYNC_EVERY_MS = 5 * 60_000
 const SYNC_TEXT: Record<Exclude<SyncState, 'ok'>, string> = {
   offline: 'Offline. Showing saved mail.',
   auth_expired: 'Sign-in expired. Reconnect the account to sync.',
-  rate_limited: 'Gmail asked us to slow down. Will retry shortly.',
+  rate_limited: 'The mail server asked us to slow down. Will retry shortly.',
   error: 'Sync failed. Showing saved mail.',
 }
 
-// Gmail did not confirm, so the message is shown as it was. "Not confirmed" rather than "not changed": a request
-// that dropped mid-flight may still have reached Gmail; the next sync shows the real state.
+// The provider did not confirm, so the message is shown as it was. "Not confirmed" rather than "not changed": a
+// request that dropped mid-flight may still have reached it; the next sync shows the real state.
 const ACTION_ERRORS: Record<Extract<ActionResult, { ok: false }>['error'], string> = {
   needs_permission: 'Harbor Mail needs permission to change mail: click "Connect Gmail" and sign in to this account again.',
-  not_found: 'This message no longer exists in Gmail.',
+  not_found: 'This message no longer exists on the server.',
   offline: 'Offline. The change was not confirmed.',
   auth_expired: 'Sign-in expired. The change was not confirmed.',
-  rate_limited: 'Gmail asked us to slow down. The change was not confirmed; try again in a moment.',
-  error: 'Gmail did not confirm the change.',
-  ok: 'Gmail did not confirm the change.',
+  rate_limited: 'The mail server asked us to slow down. The change was not confirmed; try again in a moment.',
+  error: 'The mail server did not confirm the change.',
+  ok: 'The mail server did not confirm the change.',
 }
 
 // One colour per account, in connection order. Literal class names so Tailwind generates them (no inline styles: CSP).
@@ -153,7 +153,7 @@ export function App() {
     setMessages(null) // the reload effect fills it for the new view
   }
 
-  /** Sends an action and applies Gmail's answer. Nothing in the UI changes before that answer arrives. */
+  /** Sends an action and applies the provider's answer. Nothing in the UI changes before that answer arrives. */
   async function send(m: MessageSummary, action: MessageAction): Promise<ActionResult> {
     let res: ActionResult
     try {
@@ -203,7 +203,7 @@ export function App() {
     }
     if (mine !== selection.current) return // a newer selection won
     setOpened(res)
-    // Opening marks the message read, like Gmail. If Gmail does not confirm, it simply stays unread (bold).
+    // Opening marks the message read, like Gmail. If the provider does not confirm, it simply stays unread (bold).
     if (res.ok && res.message.unread) void send(res.message, 'read')
   }
 

@@ -1,10 +1,10 @@
-import type { MessageAction, OpenMessageResult } from '../../shared/api'
+import { PROVIDER_NAMES, type MessageAction, type OpenMessageResult } from '../../shared/api'
 
 const OPEN_ERRORS: Record<Extract<OpenMessageResult, { ok: false }>['error'], string> = {
   not_found: 'This message no longer exists.',
   offline: 'You are offline. This message has not been downloaded yet.',
   auth_expired: 'Sign-in expired. Reconnect the account to load this message.',
-  rate_limited: 'Gmail asked us to slow down. Try again in a moment.',
+  rate_limited: 'The mail server asked us to slow down. Try again in a moment.',
   error: 'Could not load this message.',
   ok: 'Could not load this message.',
 }
@@ -15,7 +15,7 @@ const btn =
 interface Props {
   result: OpenMessageResult | null
   onAction(action: MessageAction): void
-  /** An action is waiting for Gmail's answer; buttons stay disabled and nothing changes until it arrives. */
+  /** An action is waiting for the provider's answer; buttons stay disabled and nothing changes until it arrives. */
   acting: boolean
   actionError: string | null
 }
@@ -42,7 +42,7 @@ export function Reader({ result, onAction, acting, actionError }: Props) {
         {!inTrash && action('trash', 'Trash')}
         {m.unread ? action('read', 'Mark read') : action('unread', 'Mark unread')}
         {m.starred ? action('unstar', 'Unstar', { 'aria-pressed': 'true' }) : action('star', 'Star', { 'aria-pressed': 'false' })}
-        {acting && <span className="text-xs text-neutral-500">Waiting for Gmail…</span>}
+        {acting && <span className="text-xs text-neutral-500">Waiting for {PROVIDER_NAMES[result.provider] ?? 'the mail server'}…</span>}
         {actionError && (
           <span role="alert" data-testid="action-error" className="text-xs text-red-600">
             {actionError}
@@ -65,7 +65,7 @@ export function Reader({ result, onAction, acting, actionError }: Props) {
           <dt className="text-neutral-500">Date</dt>
           <dd>{new Date(m.date).toLocaleString()}</dd>
           <dt className="text-neutral-500">Account</dt>
-          <dd data-testid="reader-account">{result.accountEmail} (Gmail)</dd>
+          <dd data-testid="reader-account">{result.accountEmail} ({PROVIDER_NAMES[result.provider] ?? 'Gmail'})</dd>
           {result.attachmentCount > 0 && (
             <>
               <dt className="text-neutral-500">Attachments</dt>

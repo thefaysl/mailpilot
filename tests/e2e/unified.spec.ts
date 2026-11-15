@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDatabase } from '../../src/main/storage/db'
 
-const APP = join(__dirname, '../../release/mac-arm64/MailPilot.app/Contents/MacOS/MailPilot')
+const APP = join(__dirname, '../../release/mac-arm64/Harbor Mail.app/Contents/MacOS/Harbor Mail')
 
 let app: ElectronApplication
 let page: Page

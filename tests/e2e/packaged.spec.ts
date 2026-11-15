@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { CSP } from '../../src/main/security'
 
-const APP = join(__dirname, '../../release/mac-arm64/MailPilot.app/Contents/MacOS/MailPilot')
+const APP = join(__dirname, '../../release/mac-arm64/Harbor Mail.app/Contents/MacOS/Harbor Mail')
 
 let app: ElectronApplication
 let page: Page
@@ -22,6 +22,20 @@ test.beforeAll(async () => {
 test.afterAll(async () => {
   await app?.close()
   rmSync(userData, { recursive: true, force: true })
+})
+
+test('shown as Harbor Mail, while the internal name that owns the Keychain key and data folder stays MailPilot', async () => {
+  expect(await page.title()).toBe('Harbor Mail')
+  const r = await app.evaluate(({ app, BrowserWindow, Menu }) => ({
+    name: app.getName(),
+    window: BrowserWindow.getAllWindows()[0]?.getTitle(),
+    appMenu: Menu.getApplicationMenu()?.items[0]?.submenu?.items.map((i) => i.label).filter(Boolean),
+  }))
+  // safeStorage's Keychain item is "<internal name> Safe Storage"; a different name would strand every saved sign-in.
+  expect(r.name).toBe('MailPilot')
+  expect(r.window).toBe('Harbor Mail')
+  expect(r.appMenu).toEqual(expect.arrayContaining(['About Harbor Mail', 'Hide Harbor Mail', 'Quit Harbor Mail']))
+  expect(r.appMenu!.join(' ')).not.toContain('MailPilot')
 })
 
 test('packaged app runs SQLite migrations and FTS5 through IPC', async () => {

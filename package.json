@@ -1,6 +1,6 @@
 {
   "name": "mailpilot",
-  "productName": "MailPilot",
+  "productName": "Harbor Mail",
   "version": "0.1.0",
   "private": true,
   "description": "Local-first macOS email client",
@@ -46,7 +46,7 @@
   },
   "build": {
     "appId": "local.mailpilot.app",
-    "productName": "MailPilot",
+    "productName": "Harbor Mail",
     "directories": {
       "output": "release"
     },

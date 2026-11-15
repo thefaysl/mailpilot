@@ -27,7 +27,7 @@ const SYNC_TEXT: Record<Exclude<SyncState, 'ok'>, string> = {
 // Gmail did not confirm, so the message is shown as it was. "Not confirmed" rather than "not changed": a request
 // that dropped mid-flight may still have reached Gmail; the next sync shows the real state.
 const ACTION_ERRORS: Record<Extract<ActionResult, { ok: false }>['error'], string> = {
-  needs_permission: 'MailPilot needs permission to change mail: click "Connect Gmail" and sign in to this account again.',
+  needs_permission: 'Harbor Mail needs permission to change mail: click "Connect Gmail" and sign in to this account again.',
   not_found: 'This message no longer exists in Gmail.',
   offline: 'Offline. The change was not confirmed.',
   auth_expired: 'Sign-in expired. The change was not confirmed.',

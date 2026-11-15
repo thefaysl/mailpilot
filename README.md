@@ -1,6 +1,8 @@
-# MailPilot AI — Mac-first Email Client Starter
+# Harbor Mail — Mac-first Email Client
 
-Fresh-project starter pack for a desktop email client that consolidates multiple real email accounts into one unified inbox.
+A local-first desktop email client that consolidates multiple real email accounts into one unified inbox. Shown as
+**Harbor Mail** since 2026-11-15; the internal name stays **MailPilot** (Keychain key, data folder, code identifiers;
+see `CLAUDE.md`). Build order and status: `docs/PLAN.md`.
 
 ## Approved direction
 - macOS first; design for Windows/Linux portability later.

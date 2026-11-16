@@ -1,4 +1,5 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
+import { useRef, useState, type FormEvent } from 'react'
+import { Dot } from './ui/dot'
 import { PROVIDER_NAMES, type AccountSummary, type ConnectError } from '../../shared/api'
 
 const CONNECT_ERRORS: Record<ConnectError, string> = {
@@ -16,29 +17,27 @@ const CONNECT_ERRORS: Record<ConnectError, string> = {
   failed: 'Sign-in failed. Try again.',
 }
 
-const input = 'mt-0.5 w-full rounded border border-neutral-300 px-1.5 py-1 dark:border-neutral-700 dark:bg-neutral-900'
+const input = 'mt-1 h-9 w-full rounded-lg border border-border bg-surface/80 px-2.5 text-[13px] outline-none focus:border-accent'
+const button = 'h-9 rounded-lg border border-border px-3 text-[13px] font-medium hover:bg-panel disabled:opacity-50'
+const link = 'rounded-md px-1.5 py-0.5 text-[12.5px] font-medium hover:bg-panel disabled:opacity-50'
 
-export function Accounts({ onChange }: { onChange(accounts: AccountSummary[]): void }) {
-  const [accounts, setAccounts] = useState<AccountSummary[] | null>(null)
+interface Props {
+  /** null while loading. App owns the list; this sheet reports every change back. */
+  accounts: AccountSummary[] | null
+  loadError: boolean
+  onChange(accounts: AccountSummary[]): void
+  /** An account's colour class. */
+  dotOf(accountId: string): string
+}
+
+export function Accounts({ accounts, loadError, onChange: setAccounts, dotOf }: Props) {
   const [connecting, setConnecting] = useState(false)
-  const [message, setMessage] = useState<string | null>(null)
+  const [message, setMessage] = useState<string | null>(loadError ? 'Could not load accounts.' : null)
   // A second click restarts sign-in and cancels the first; only the latest attempt updates the UI.
   const attempt = useRef(0)
   const [oiForm, setOiForm] = useState(false)
   const [oiBusy, setOiBusy] = useState(false)
   const [oiNeedsCode, setOiNeedsCode] = useState(false)
-
-  useEffect(() => {
-    const api = window.mailpilot
-    api.listAccounts().then((list) => {
-      setAccounts(list)
-      if (list.length) void api.checkAccounts().then(setAccounts, () => undefined)
-    }, () => setMessage('Could not load accounts.'))
-  }, [])
-
-  useEffect(() => {
-    if (accounts) onChange(accounts)
-  }, [accounts, onChange])
 
   async function connect() {
     const mine = ++attempt.current
@@ -97,77 +96,81 @@ export function Accounts({ onChange }: { onChange(accounts: AccountSummary[]): v
   }
 
   return (
-    <div data-testid="accounts">
+    <div data-testid="accounts" className="space-y-4 px-5 py-5 text-[13px]">
       {accounts === null ? (
-        <p className="text-neutral-500">Loading…</p>
+        <p className="text-text-muted">Loading…</p>
       ) : accounts.length === 0 ? (
-        <p className="text-neutral-500">No accounts connected.</p>
+        <p className="text-text-muted">No accounts connected.</p>
       ) : (
-        <ul className="space-y-2">
+        <ul className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-surface/60">
           {accounts.map((a) => (
-            <li key={a.id} className="rounded px-1 py-1">
-              <div className="truncate font-medium" title={a.email}>
-                {a.email}
+            <li key={a.id} className="flex items-center gap-3 px-3 py-2.5">
+              <Dot className={`size-2.5 ${dotOf(a.id)}`} />
+              <div className="min-w-0 flex-1">
+                <div className="truncate font-medium" title={a.email}>
+                  {a.email}
+                </div>
+                <div className="flex items-center gap-2 text-[12px]">
+                  <span className="text-text-muted">{PROVIDER_NAMES[a.provider]}</span>
+                  {a.status === 'auth_expired' && (
+                    <span role="status" className="font-medium text-warning">
+                      Sign-in expired
+                    </span>
+                  )}
+                </div>
               </div>
-              <div className="flex items-center gap-2 text-xs">
-                <span className="text-neutral-500">{PROVIDER_NAMES[a.provider]}</span>
-                {a.status === 'auth_expired' && (
-                  <span role="status" className="text-amber-600">
-                    Sign-in expired
-                  </span>
-                )}
-              </div>
-              <div className="mt-1 flex gap-3 text-xs">
-                {a.status === 'auth_expired' && a.provider === 'openinbox' && (
-                  <button type="button" onClick={() => setOiForm(true)} className="text-blue-600 hover:underline focus-visible:outline-2">
-                    Reconnect
-                  </button>
-                )}
-                {a.status === 'auth_expired' && a.provider === 'gmail' && (
-                  <button type="button" onClick={connect} disabled={connecting} className="text-blue-600 hover:underline focus-visible:outline-2 disabled:opacity-50">
-                    Reconnect
-                  </button>
-                )}
-                <button type="button" onClick={() => disconnect(a)} className="text-neutral-500 hover:underline focus-visible:outline-2">
-                  Disconnect
+              {a.status === 'auth_expired' && a.provider === 'openinbox' && (
+                <button type="button" onClick={() => setOiForm(true)} className={`${link} text-accent`}>
+                  Reconnect
                 </button>
-              </div>
+              )}
+              {a.status === 'auth_expired' && a.provider === 'gmail' && (
+                <button type="button" onClick={connect} disabled={connecting} className={`${link} text-accent`}>
+                  Reconnect
+                </button>
+              )}
+              <button type="button" onClick={() => disconnect(a)} className={`${link} text-text-secondary`}>
+                Disconnect
+              </button>
             </li>
           ))}
         </ul>
       )}
 
-      <button
-        type="button"
-        onClick={connect}
-        className="mt-3 w-full rounded border border-neutral-300 px-2 py-1 hover:bg-neutral-100 focus-visible:outline-2 dark:border-neutral-700 dark:hover:bg-neutral-800"
-      >
-        {connecting ? 'Restart Gmail sign-in' : 'Connect Gmail'}
-      </button>
-      {connecting && <p className="mt-2 text-xs text-neutral-500">Finish signing in in your browser…</p>}
-      {oiForm ? (
-        <form onSubmit={connectOpenInbox} data-testid="openinbox-form" className="mt-3 space-y-2 text-xs">
+      <div className="flex flex-wrap gap-2">
+        <button type="button" onClick={connect} className="h-9 rounded-lg bg-accent px-4 text-[13px] font-semibold text-accent-foreground hover:opacity-90">
+          {connecting ? 'Restart Gmail sign-in' : 'Connect Gmail'}
+        </button>
+        {!oiForm && (
+          <button type="button" onClick={() => setOiForm(true)} className={button}>
+            Add OpenInbox account
+          </button>
+        )}
+      </div>
+      {connecting && <p className="text-text-muted">Finish signing in in your browser…</p>}
+      {oiForm && (
+        <form onSubmit={connectOpenInbox} data-testid="openinbox-form" className="space-y-3 rounded-xl border border-border bg-surface/60 p-4">
           <label className="block">
-            <span className="text-neutral-500">OpenInbox server</span>
+            <span className="text-text-secondary">OpenInbox server</span>
             <input name="server" required defaultValue="mail.faysl.shop" autoComplete="off" spellCheck={false} className={input} />
           </label>
           <label className="block">
-            <span className="text-neutral-500">Email (your OpenInbox login)</span>
+            <span className="text-text-secondary">Email (your OpenInbox login)</span>
             <input name="email" type="email" required autoComplete="off" spellCheck={false} className={input} />
           </label>
           <label className="block">
-            <span className="text-neutral-500">Password</span>
+            <span className="text-text-secondary">Password</span>
             <input name="password" type="password" required autoComplete="off" className={input} />
           </label>
           {oiNeedsCode && (
             <label className="block">
-              <span className="text-neutral-500">Two-factor code</span>
+              <span className="text-text-secondary">Two-factor code</span>
               <input name="code" required inputMode="numeric" autoComplete="one-time-code" autoFocus className={input} />
             </label>
           )}
-          <p className="text-neutral-500">The password is used only to sign in; Harbor Mail keeps just the session, encrypted in your Keychain.</p>
+          <p className="text-[12px] text-text-muted">The password is used only to sign in; Harbor Mail keeps just the session, encrypted in your Keychain.</p>
           <div className="flex gap-2">
-            <button type="submit" disabled={oiBusy} className="rounded border border-neutral-300 px-2 py-1 hover:bg-neutral-100 focus-visible:outline-2 disabled:opacity-50 dark:border-neutral-700 dark:hover:bg-neutral-800">
+            <button type="submit" disabled={oiBusy} className="h-9 rounded-lg bg-accent px-4 text-[13px] font-semibold text-accent-foreground hover:opacity-90 disabled:opacity-50">
               {oiBusy ? 'Signing in…' : 'Sign in'}
             </button>
             <button
@@ -176,23 +179,15 @@ export function Accounts({ onChange }: { onChange(accounts: AccountSummary[]): v
                 setOiForm(false)
                 setOiNeedsCode(false)
               }}
-              className="px-2 py-1 text-neutral-500 hover:underline focus-visible:outline-2"
+              className={button}
             >
               Cancel
             </button>
           </div>
         </form>
-      ) : (
-        <button
-          type="button"
-          onClick={() => setOiForm(true)}
-          className="mt-2 w-full rounded border border-neutral-300 px-2 py-1 hover:bg-neutral-100 focus-visible:outline-2 dark:border-neutral-700 dark:hover:bg-neutral-800"
-        >
-          Add OpenInbox account
-        </button>
       )}
       {message && (
-        <p role="alert" className="mt-2 text-xs text-red-600">
+        <p role="alert" className="text-[12.5px] text-danger">
           {message}
         </p>
       )}

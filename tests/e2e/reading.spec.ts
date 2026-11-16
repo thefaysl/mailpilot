@@ -106,7 +106,10 @@ test('an action Gmail does not confirm changes nothing on screen (no optimistic 
 })
 
 test('an account with no stored credential is shown as sign-in expired after startup sync', async () => {
+  await page.getByRole('button', { name: /^Accounts/ }).click()
   await expect(page.getByTestId('accounts')).toContainText('Sign-in expired')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('accounts')).toHaveCount(0)
 })
 
 // From here on, main's messageAction handler is replaced by one that holds every answer until the test releases it,

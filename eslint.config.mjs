@@ -10,7 +10,7 @@ const NODE_AND_ELECTRON = [
 const NODE_PATTERN = { group: ['node:*'], message: 'Node APIs are only allowed in src/main.' }
 
 export default tseslint.config(
-  { ignores: ['out/', 'release/', 'node_modules/', 'playwright-report/', 'test-results/'] },
+  { ignores: ['out/', 'release/', 'node_modules/', 'playwright-report/', 'test-results/', 'prototype/dist/', 'chatgpt/'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

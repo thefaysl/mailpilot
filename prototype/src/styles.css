@@ -1,0 +1,103 @@
+@import 'tailwindcss';
+/* Brand kit: Inter, --hm-* tokens (light; dark under .dark) and the Tailwind mapping (bg-surface, text-text-muted…). */
+@import '../../brand/tokens/harbor.css';
+@import '../../brand/tokens/harbor-theme.css';
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+/* shadcn/ui colour names, used by the 21st.dev components, mapped onto the brand tokens. */
+@theme inline {
+  --color-card: var(--hm-surface);
+  --color-popover: var(--hm-surface);
+  --color-foreground: var(--hm-text-primary);
+  --color-muted: var(--hm-panel);
+  --color-muted-foreground: var(--hm-text-muted);
+  --color-primary: var(--hm-accent);
+  --color-primary-foreground: var(--hm-accent-foreground);
+  --color-ring: var(--hm-focus-ring);
+}
+:root {
+  --border: var(--hm-border);
+  --primary: var(--hm-accent);
+}
+
+/* Accent presets (Settings → Appearance). Every pair passes WCAG AA as text on all surfaces and under button text,
+   in both themes (checked: lowest 5.1:1). Harbor (the brand teal) is the default and needs no override. */
+:root[data-accent='blue'] { --hm-accent: #1d5fbf; --hm-focus-ring: #1d5fbf; }
+:root.dark[data-accent='blue'] { --hm-accent: #8ab8ff; --hm-focus-ring: #8ab8ff; --hm-accent-foreground: #0f1b1f; }
+:root[data-accent='indigo'] { --hm-accent: #4b4fc2; --hm-focus-ring: #4b4fc2; }
+:root.dark[data-accent='indigo'] { --hm-accent: #a9abff; --hm-focus-ring: #a9abff; --hm-accent-foreground: #0f1b1f; }
+:root[data-accent='violet'] { --hm-accent: #7340b5; --hm-focus-ring: #7340b5; }
+:root.dark[data-accent='violet'] { --hm-accent: #c9a6ff; --hm-focus-ring: #c9a6ff; --hm-accent-foreground: #0f1b1f; }
+:root[data-accent='rose'] { --hm-accent: #b0285a; --hm-focus-ring: #b0285a; }
+:root.dark[data-accent='rose'] { --hm-accent: #ff9cc0; --hm-focus-ring: #ff9cc0; --hm-accent-foreground: #0f1b1f; }
+:root[data-accent='orange'] { --hm-accent: #a14f00; --hm-focus-ring: #a14f00; }
+:root.dark[data-accent='orange'] { --hm-accent: #ffb36b; --hm-focus-ring: #ffb36b; --hm-accent-foreground: #0f1b1f; }
+:root[data-accent='green'] { --hm-accent: #2b6e3a; --hm-focus-ring: #2b6e3a; }
+:root.dark[data-accent='green'] { --hm-accent: #86d69a; --hm-focus-ring: #86d69a; --hm-accent-foreground: #0f1b1f; }
+:root[data-accent='graphite'] { --hm-accent: #3e4c55; --hm-focus-ring: #3e4c55; }
+:root.dark[data-accent='graphite'] { --hm-accent: #c2cfd6; --hm-focus-ring: #c2cfd6; --hm-accent-foreground: #0f1b1f; }
+
+/* The desktop behind the window. In the real app this is macOS itself, seen through native vibrancy. */
+.wallpaper {
+  background:
+    radial-gradient(60% 80% at 15% 20%, color-mix(in oklab, var(--hm-accent) 45%, transparent), transparent 70%),
+    radial-gradient(50% 70% at 85% 80%, color-mix(in oklab, #f2b66d 50%, transparent), transparent 70%),
+    radial-gradient(70% 60% at 60% 10%, color-mix(in oklab, #7a5af5 30%, transparent), transparent 70%),
+    var(--hm-background);
+}
+
+/* Liquid glass material: translucent, blurred and saturated, with a bright rim and an inner shadow like Apple's.
+   The refraction (bent edges) is added by <GlassSurface> with an SVG displacement map. */
+.glass {
+  --glass-tint: color-mix(in srgb, var(--hm-surface) 52%, transparent);
+  background: var(--glass-tint);
+  -webkit-backdrop-filter: blur(22px) saturate(1.7);
+  backdrop-filter: blur(22px) saturate(1.7);
+  box-shadow:
+    inset 0 1px 0 0 color-mix(in srgb, white 55%, transparent),
+    inset 0 -1px 0 0 color-mix(in srgb, white 12%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, white 18%, transparent),
+    0 8px 30px -12px rgb(0 0 0 / 25%);
+}
+.dark .glass {
+  --glass-tint: color-mix(in srgb, var(--hm-surface) 48%, transparent);
+  box-shadow:
+    inset 0 1px 0 0 color-mix(in srgb, white 16%, transparent),
+    inset 0 0 0 1px color-mix(in srgb, white 7%, transparent),
+    0 8px 30px -12px rgb(0 0 0 / 60%);
+}
+/* Glass off (Appearance → Glass, or macOS "Reduce transparency"): solid surfaces, nothing to see through. */
+:root[data-glass='off'] .glass {
+  background: var(--hm-surface);
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+  box-shadow: none;
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass {
+    background: var(--hm-surface);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* Density (Appearance): compact tightens list rows and toolbars. */
+:root { --row-py: 10px; --bar-h: 52px; }
+:root[data-density='compact'] { --row-py: 6px; --bar-h: 44px; }
+
+html, body, #root { height: 100%; }
+body {
+  margin: 0;
+  font-family: var(--hm-font-sans);
+  color: var(--hm-text-primary);
+  background: var(--hm-background);
+  font-feature-settings: 'cv11', 'ss01';
+}
+/* In the base layer so components can opt out with Tailwind utilities (outline-none). */
+@layer base {
+  :focus-visible { outline: 2px solid var(--hm-focus-ring); outline-offset: 2px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition-duration: 0.01ms !important; animation-duration: 0.01ms !important; }
+}

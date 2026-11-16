@@ -53,6 +53,13 @@ function createWindow(): void {
     minHeight: 560,
     show: false,
     title: APP_NAME,
+    // macOS chrome: no title bar (the traffic lights sit on the sidebar) and native sidebar vibrancy, which shows
+    // wherever the page paints nothing (see .sidebar-material in the renderer).
+    titleBarStyle: 'hiddenInset',
+    trafficLightPosition: { x: 18, y: 18 },
+    vibrancy: 'sidebar',
+    visualEffectState: 'followWindow',
+    backgroundColor: '#00000000',
     webPreferences: secureWebPreferences(join(__dirname, '../preload/index.js')),
   })
   win.once('ready-to-show', () => win.show())

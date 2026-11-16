@@ -1,0 +1,29 @@
+/* Tailwind CSS v4 theme mapping: import after harbor.css. `inline` makes utilities use var(--hm-*) directly, so the
+   .dark overrides in harbor.css apply. */
+@theme inline {
+  --font-sans: var(--hm-font-sans);
+  --color-background: var(--hm-background);
+  --color-surface: var(--hm-surface);
+  --color-panel: var(--hm-panel);
+  --color-border: var(--hm-border);
+  --color-text-primary: var(--hm-text-primary);
+  --color-text-secondary: var(--hm-text-secondary);
+  --color-text-muted: var(--hm-text-muted);
+  --color-accent: var(--hm-accent);
+  --color-accent-foreground: var(--hm-accent-foreground);
+  --color-focus-ring: var(--hm-focus-ring);
+  --color-success: var(--hm-success);
+  --color-warning: var(--hm-warning);
+  --color-danger: var(--hm-danger);
+  --color-info: var(--hm-info);
+  --color-account-1: var(--hm-account-1);
+  --color-account-2: var(--hm-account-2);
+  --color-account-3: var(--hm-account-3);
+  --color-account-4: var(--hm-account-4);
+  --color-account-5: var(--hm-account-5);
+  --color-account-6: var(--hm-account-6);
+  --color-account-7: var(--hm-account-7);
+  --color-account-8: var(--hm-account-8);
+  --color-account-9: var(--hm-account-9);
+  --color-account-10: var(--hm-account-10);
+}

@@ -15,5 +15,8 @@
     "src/core",
     "tests/unit",
     "*.config.ts"
+  ],
+  "exclude": [
+    "tests/unit/appearance.test.ts"
   ]
 }

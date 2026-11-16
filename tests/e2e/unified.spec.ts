@@ -45,7 +45,7 @@ test.afterAll(async () => {
   rmSync(userData, { recursive: true, force: true })
 })
 
-const subjects = () => page.getByTestId('messages').locator('li > button > div:nth-child(2)').allTextContents()
+const subjects = () => page.getByTestId('messages').getByTestId('row-subject').allTextContents()
 
 test('All inboxes merges every account newest first, each message with its account badge', async () => {
   await expect(page.getByTestId('list-title')).toHaveText('All inboxes')
@@ -102,10 +102,13 @@ test('disconnecting an account whose message is open closes it and removes its m
   await page.getByTestId('messages').getByText('carol message 2').click()
   await expect(page.getByTestId('reader-account')).toHaveText('carol@example.com (Gmail)')
   page.once('dialog', (d) => void d.accept())
+  await page.getByRole('button', { name: /^Accounts/ }).click()
   await page.getByTestId('accounts').locator('li', { hasText: 'carol@example.com' }).getByRole('button', { name: 'Disconnect' }).click()
   await expect(page.getByTestId('reader')).toHaveCount(0)
   await expect.poll(subjects).toEqual(['bob message 2', 'alice message 2', 'bob message 1', 'alice message 1'])
   await expect(page.getByTestId('mailboxes')).not.toContainText('carol@example.com')
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('accounts')).toHaveCount(0)
 })
 
 // Last: main's listMessages handler is replaced by one that holds every answer until the test releases it.

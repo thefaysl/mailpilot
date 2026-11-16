@@ -97,10 +97,14 @@ test('packaged renderer ships the full production CSP', async () => {
   expect(meta).toBe(CSP)
 })
 
-test('accounts pane starts empty and offers Gmail sign-in', async () => {
+test('with no accounts the list offers to connect one, and the Accounts sheet offers Gmail sign-in', async () => {
+  await expect(page.getByText('No accounts yet')).toBeVisible()
+  await page.getByRole('button', { name: 'Connect an account' }).click()
   await expect(page.getByTestId('accounts')).toContainText('No accounts connected.')
   await expect(page.getByRole('button', { name: 'Connect Gmail' })).toBeVisible()
   expect(await page.evaluate(() => window.mailpilot.listAccounts())).toEqual([])
+  await page.keyboard.press('Escape')
+  await expect(page.getByTestId('accounts')).toHaveCount(0)
 })
 
 test('disconnectAccount rejects a non-UUID id in main', async () => {

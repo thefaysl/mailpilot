@@ -1,6 +1,6 @@
 // SQLite side of the mail cache. Every query is scoped by account_id: provider IDs are not globally unique.
 import type Database from 'better-sqlite3'
-import type { Changes, SyncStore } from '../core/provider'
+import type { AttachmentInfo, Changes, SyncStore } from '../core/provider'
 import type { LabelSummary, MessageQuery, MessageSummary } from '../shared/api'
 
 /** The cache behind every provider's sync (the SyncStore of the provider contract), scoped to one account. */
@@ -124,7 +124,35 @@ export function getMessage(db: Database.Database, accountId: string, id: string)
   const r = db
     .prepare('SELECT * FROM email_messages WHERE account_id = ? AND provider_message_id = ?')
     .get(accountId, id) as (MessageRow & { body_html: string | null; body_text: string | null; attachment_count: number | null }) | undefined
-  return r && { summary: toSummary(r), labels: labelsOf(db, accountId, id), bodyHtml: r.body_html, bodyText: r.body_text, attachmentCount: r.attachment_count }
+  return (
+    r && {
+      summary: toSummary(r),
+      labels: labelsOf(db, accountId, id),
+      bodyHtml: r.body_html,
+      bodyText: r.body_text,
+      attachmentCount: r.attachment_count,
+      attachments: db
+        .prepare(
+          'SELECT attachment_id AS id, filename, mime_type AS mimeType, size FROM message_attachments WHERE account_id = ? AND provider_message_id = ? ORDER BY rowid',
+        )
+        .all(accountId, id) as AttachmentInfo[],
+    }
+  )
+}
+
+/** Unread messages in each account's Inbox (same Trash/Spam rule as the lists). */
+export function unreadCounts(db: Database.Database): { accountId: string; unread: number }[] {
+  return db
+    .prepare(
+      `SELECT m.account_id AS accountId, count(*) AS unread FROM email_messages m
+       JOIN message_folder_memberships f
+         ON f.account_id = m.account_id AND f.provider_message_id = m.provider_message_id AND f.provider_folder_id = 'INBOX'
+       WHERE m.unread = 1 AND NOT EXISTS (
+         SELECT 1 FROM message_folder_memberships h
+         WHERE h.account_id = m.account_id AND h.provider_message_id = m.provider_message_id AND h.provider_folder_id IN ('TRASH', 'SPAM'))
+       GROUP BY m.account_id`,
+    )
+    .all() as { accountId: string; unread: number }[]
 }
 
 function labelsOf(db: Database.Database, accountId: string, id: string): string[] {
@@ -159,8 +187,15 @@ export function deleteMessage(db: Database.Database, accountId: string, id: stri
   db.prepare('DELETE FROM email_messages WHERE account_id = ? AND provider_message_id = ?').run(accountId, id)
 }
 
-export function saveBody(db: Database.Database, accountId: string, id: string, html: string | null, text: string | null, attachments: number) {
-  db.prepare(
-    'UPDATE email_messages SET body_html = ?, body_text = ?, attachment_count = ? WHERE account_id = ? AND provider_message_id = ?',
-  ).run(html, text, attachments, accountId, id)
+export function saveBody(db: Database.Database, accountId: string, id: string, html: string | null, text: string | null, attachments: AttachmentInfo[]) {
+  db.transaction(() => {
+    const { changes } = db
+      .prepare('UPDATE email_messages SET body_html = ?, body_text = ?, attachment_count = ? WHERE account_id = ? AND provider_message_id = ?')
+      .run(html, text, attachments.length, accountId, id)
+    if (changes === 0) return // the message was removed meanwhile
+    db.prepare('DELETE FROM message_attachments WHERE account_id = ? AND provider_message_id = ?').run(accountId, id)
+    const add = db.prepare('INSERT OR IGNORE INTO message_attachments VALUES (?, ?, ?, ?, ?, ?)')
+    // The names are the sender's (untrusted) and only ever shown as text; files are written under a derived safe name.
+    for (const a of attachments) add.run(accountId, id, a.id, a.filename.slice(0, 500), a.mimeType.slice(0, 200), Math.max(0, Math.trunc(a.size)))
+  })()
 }

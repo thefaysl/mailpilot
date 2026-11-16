@@ -7,10 +7,11 @@ import { GmailClient } from '../../src/core/gmail/client'
 import { gmailSession } from '../../src/core/gmail/session'
 import { OpenInboxClient } from '../../src/core/openinbox/client'
 import { openInboxSession } from '../../src/core/openinbox/session'
+import { SendError, type OutgoingMessage } from '../../src/core/compose'
 import { errorCode, type MailSession } from '../../src/core/provider'
 import { applyLabels, getMessage, listMessages, mailStore } from '../../src/main/mail-store'
 import { openDatabase } from '../../src/main/storage/db'
-import { FakeGmail, metadataFixtures } from './fake-gmail'
+import { FakeGmail, fullFixtures, metadataFixtures } from './fake-gmail'
 import { FakeOpenInbox } from './fake-openinbox'
 
 interface Harness {
@@ -25,6 +26,16 @@ interface Harness {
   /** Makes every request fail at the network level, or as an expired sign-in. */
   offline(): void
   signOut(): void
+  /** How many messages the provider has accepted for sending. */
+  sentCount(): number
+  /** True when the last accepted message was threaded as a reply to this item. */
+  repliedTo(id: string): boolean
+  /** The provider refuses sends (a 4xx answer). */
+  refuseSends(): void
+  /** The provider takes the send, then the connection drops before its answer arrives. */
+  dropSendAnswer(): void
+  /** An item with a downloadable attachment. */
+  attachment(): { id: string; attachmentId: string; text: string }
 }
 
 const harnesses: [string, () => Harness][] = [
@@ -36,7 +47,7 @@ const harnesses: [string, () => Harness][] = [
       return {
         start: async () => {
           const token = g.token // the token this session signed in with; signOut() makes the server reject it
-          return gmailSession(new GmailClient(g.fetch, async () => token))
+          return gmailSession(new GmailClient(g.fetch, async () => token), 'owner@example.com')
         },
         add: () => {
           const m = FakeGmail.clone(metadataFixtures[0]!, n++)
@@ -47,6 +58,15 @@ const harnesses: [string, () => Harness][] = [
         missing: 'ffffffffffffffff',
         offline: () => void (g.network = false),
         signOut: () => void (g.token = 'revoked'),
+        sentCount: () => g.sent.length,
+        repliedTo: (id) => g.sent.at(-1)!.threadId === g.messages.get(id)!.threadId && g.sent.at(-1)!.raw.includes(`In-Reply-To: <${id}@mail.example>`),
+        refuseSends: () => void (g.failWith = (p) => (p === '/messages/send' ? { status: 400, reason: 'invalidArgument' } : null)),
+        dropSendAnswer: () => void (g.dropAfter = (p) => p === '/messages/send'),
+        // The recorded message with attachments (full.4): part "1" is behind the token ATT1.
+        attachment: () => {
+          g.add(fullFixtures[3]!)
+          return { id: fullFixtures[3]!.id, attachmentId: '1', text: 'png bytes 1' }
+        },
       }
     },
   ],
@@ -68,6 +88,17 @@ const harnesses: [string, () => Harness][] = [
         missing: '999999999',
         offline: () => void (oi.network = false),
         signOut: () => oi.sessions.clear(),
+        sentCount: () => [...oi.drafts.values()].filter((d) => d.status === 'sent').length,
+        repliedTo: (id) => {
+          const last = [...oi.drafts.values()].at(-1)!
+          return last.threadId === Number(id) && oi.threads.get(Number(id))!.messages.some((m) => m.id === last.input.replyToMessageId)
+        },
+        refuseSends: () => void (oi.mailboxes = oi.mailboxes.map((m) => ({ ...m, canSend: false }))),
+        dropSendAnswer: () => void (oi.dropAfter = (p) => /^\/drafts\/\d+\/send$/.test(p)),
+        attachment: () => {
+          const id = oi.addThread()
+          return { id: String(id), attachmentId: String(oi.addAttachment(id, 'report.pdf', new TextEncoder().encode('pdf bytes'))), text: 'pdf bytes' }
+        },
       }
     },
   ],
@@ -147,7 +178,68 @@ describe.each(harnesses)('provider contract: %s', (_name, make) => {
     await s.sync(mailStore(db, accountId))
     const body = await s.body(ids()[0]!)
     expect(body.html !== null || body.text !== null).toBe(true)
-    expect(body.attachmentCount).toBeGreaterThanOrEqual(0)
+    expect(Array.isArray(body.attachments)).toBe(true)
+  })
+
+  const mail: OutgoingMessage = { to: [{ name: 'Ann', address: 'ann@example.com' }], cc: [], bcc: [], subject: 'Hello', text: 'Line one\nLine two' }
+
+  it('send resolves with an id once the provider accepted the message', async () => {
+    const h = make()
+    const s = await h.start()
+    expect(h.sentCount()).toBe(0)
+    expect((await s.send(mail)).id).toMatch(/^[0-9a-f]+$/)
+    expect(h.sentCount()).toBe(1)
+  })
+
+  it('a reply is threaded onto the item it answers', async () => {
+    const h = make()
+    const s = await h.start()
+    await s.sync(mailStore(db, accountId))
+    const parent = ids()[0]!
+    await s.send({ ...mail, replyTo: parent })
+    expect(h.repliedTo(parent)).toBe(true)
+  })
+
+  it('a refused send rejects with maybeSent: false and nothing goes out', async () => {
+    const h = make()
+    const s = await h.start()
+    h.refuseSends()
+    await expect(s.send(mail)).rejects.toSatisfy((e) => e instanceof SendError && e.maybeSent === false)
+    expect(h.sentCount()).toBe(0)
+  })
+
+  it('a reply to an item that is gone is refused before anything is sent', async () => {
+    const h = make()
+    const s = await h.start()
+    await expect(s.send({ ...mail, replyTo: h.missing })).rejects.toSatisfy((e) => e instanceof SendError && !e.maybeSent && e.code === 'not_found')
+    expect(h.sentCount()).toBe(0)
+  })
+
+  it('a connection that drops after the provider took the message rejects with maybeSent: true', async () => {
+    const h = make()
+    const s = await h.start()
+    h.dropSendAnswer()
+    await expect(s.send(mail)).rejects.toSatisfy((e) => e instanceof SendError && e.maybeSent === true && e.code === 'network')
+    expect(h.sentCount()).toBe(1) // it did go out
+  })
+
+  it('an expired sign-in refuses the send (code unauthorized), so the app can ask to reconnect', async () => {
+    const h = make()
+    const s = await h.start()
+    h.signOut()
+    await expect(s.send(mail)).rejects.toSatisfy((e) => e instanceof SendError && !e.maybeSent && errorCode(e) === 'unauthorized')
+  })
+
+  it('an attachment is listed with the body and downloads as bytes; an unknown one is not_found', async () => {
+    const h = make()
+    const s = await h.start()
+    const a = h.attachment()
+    const listed = (await s.body(a.id)).attachments
+    expect(listed.map((x) => x.id)).toContain(a.attachmentId)
+    const file = await s.attachment(a.id, a.attachmentId)
+    expect(new TextDecoder().decode(file.data)).toBe(a.text)
+    expect(file.filename).toBe(listed.find((x) => x.id === a.attachmentId)!.filename)
+    await expect(s.attachment(a.id, '999')).rejects.toSatisfy((e) => errorCode(e) === 'not_found')
   })
 
   it('errors use the shared codes: not_found, network, unauthorized', async () => {

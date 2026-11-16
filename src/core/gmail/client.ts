@@ -1,4 +1,4 @@
-// Gmail REST client (read-only). Response shapes are taken from the recorded fixtures in tests/fixtures/gmail.
+// Gmail REST client. Response shapes are taken from the recorded fixtures in tests/fixtures/gmail.
 // Portable: injected fetch and token source, no Node/DOM APIs.
 import { z } from 'zod'
 import type { Fetch } from '../google/oauth'
@@ -48,6 +48,7 @@ export type GmailLabel = z.infer<typeof Labels>['labels'][number]
 /** What modify/trash/untrash return (recorded fixtures): the message's id and its labels after the change. */
 const Changed = z.object({ id: z.string(), threadId: z.string(), labelIds: z.array(z.string()).default([]) })
 export type GmailChanged = z.infer<typeof Changed>
+const AttachmentBody = z.object({ size: z.number(), data: z.string() })
 const MessageList = z.object({ messages: z.array(Ref).default([]), nextPageToken: z.string().optional() })
 const History = z.object({
   history: z
@@ -129,6 +130,11 @@ export class GmailClient {
     return parsed.data
   }
 
+  /** Resolves once a token is in hand, without making a request: sign-in problems surface here. */
+  async ready(): Promise<void> {
+    await this.token()
+  }
+
   profile() {
     return this.get(Profile, '/profile')
   }
@@ -172,5 +178,24 @@ export class GmailClient {
 
   untrash(id: string): Promise<GmailChanged> {
     return this.post(Changed, `/messages/${encodeURIComponent(id)}/untrash`)
+  }
+
+  /** The headers a reply needs to thread onto this message. */
+  threading(id: string): Promise<GmailMessage> {
+    return this.get(Message, `/messages/${encodeURIComponent(id)}`, [
+      ['format', 'metadata'],
+      ['metadataHeaders', 'Message-ID'],
+      ['metadataHeaders', 'References'],
+    ])
+  }
+
+  /** Sends an RFC 5322 message (base64url). Answers with the new message's id only when Gmail accepted it. */
+  send(raw: string, threadId?: string): Promise<GmailChanged> {
+    return this.post(Changed, '/messages/send', { raw, ...(threadId && { threadId }) })
+  }
+
+  /** `attachmentId` is the short-lived token from a `full` message fetched just before. */
+  attachment(messageId: string, attachmentId: string) {
+    return this.get(AttachmentBody, `/messages/${encodeURIComponent(messageId)}/attachments/${encodeURIComponent(attachmentId)}`)
   }
 }

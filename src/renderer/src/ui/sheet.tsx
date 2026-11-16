@@ -10,7 +10,7 @@ export function Sheet({ open, onClose, title, children, wide }: { open: boolean;
   useEffect(() => {
     if (!open) return
     const before = document.activeElement as HTMLElement | null
-    box.current?.focus()
+    if (!box.current?.contains(document.activeElement)) box.current?.focus() // unless a field inside asked for focus
     const k = (e: KeyboardEvent) => {
       if (e.key === 'Escape') return onClose()
       // Keep Tab inside the sheet (it is modal).
@@ -57,7 +57,7 @@ export function Sheet({ open, onClose, title, children, wide }: { open: boolean;
                   <X className="size-4" />
                 </button>
               </div>
-              <div className="max-h-[70vh] overflow-y-auto">{children}</div>
+              <div className="max-h-[80vh] overflow-y-auto">{children}</div>
             </GlassSurface>
           </motion.div>
         </motion.div>

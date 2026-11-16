@@ -1,6 +1,6 @@
 // Gmail message → app records. Shapes follow tests/fixtures/gmail (multipart/alternative, multipart/related
 // with inline attachments, per-part charset). Gmail returns header values already decoded (no RFC 2047 words).
-import type { MessageRecord } from '../provider'
+import type { AttachmentInfo, MessageRecord } from '../provider'
 import type { GmailMessage, GmailPart } from './client'
 
 export type { MessageRecord }
@@ -8,10 +8,10 @@ export type { MessageRecord }
 export interface MessageBody {
   html: string | null
   text: string | null
-  attachments: { filename: string; mimeType: string; size: number }[]
+  attachments: AttachmentInfo[]
 }
 
-function header(part: GmailPart, name: string): string {
+export function header(part: GmailPart, name: string): string {
   const n = name.toLowerCase()
   return part.headers?.find((h) => h.name.toLowerCase() === n)?.value ?? ''
 }
@@ -33,9 +33,13 @@ export function toRecord(m: GmailMessage): MessageRecord {
   }
 }
 
+/** Gmail's base64url → bytes. */
+export function bytesOf(data: string): Uint8Array {
+  return Uint8Array.from(atob(data.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0))
+}
+
 function decode(data: string, contentType: string): string {
-  const bin = atob(data.replace(/-/g, '+').replace(/_/g, '/'))
-  const bytes = Uint8Array.from(bin, (c) => c.charCodeAt(0))
+  const bytes = bytesOf(data)
   const charset = /charset="?([^";\s]+)/i.exec(contentType)?.[1] ?? 'utf-8'
   try {
     return new TextDecoder(charset).decode(bytes)
@@ -53,7 +57,8 @@ export function extractBody(m: GmailMessage): MessageBody {
   const out: MessageBody = { html: null, text: null, attachments: [] }
   const walk = (p: GmailPart) => {
     if (isAttachment(p)) {
-      out.attachments.push({ filename: p.filename || 'attachment', mimeType: p.mimeType, size: p.body?.size ?? 0 })
+      // The part id is stable for a message; Gmail's attachmentId token changes between requests.
+      out.attachments.push({ id: p.partId ?? '', filename: p.filename || 'attachment', mimeType: p.mimeType, size: p.body?.size ?? 0 })
       return
     }
     if (p.body?.data !== undefined) {
@@ -65,4 +70,15 @@ export function extractBody(m: GmailMessage): MessageBody {
   }
   walk(m.payload)
   return out
+}
+
+/** The attachment part with this part id, if the message has one. */
+export function findAttachment(m: GmailMessage, partId: string): GmailPart | null {
+  let found: GmailPart | null = null
+  const walk = (p: GmailPart) => {
+    if (isAttachment(p) && p.partId === partId) found = p
+    else if (!isAttachment(p)) p.parts?.forEach(walk)
+  }
+  if (partId) walk(m.payload)
+  return found
 }

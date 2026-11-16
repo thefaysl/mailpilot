@@ -10,6 +10,13 @@ export const IPC = {
   listMessages: 'mail:listMessages',
   openMessage: 'mail:openMessage',
   messageAction: 'mail:messageAction',
+  unreadCounts: 'mail:unreadCounts',
+  saveAttachment: 'mail:saveAttachment',
+  listOutbox: 'outbox:list',
+  saveDraft: 'outbox:save',
+  sendDraft: 'outbox:send',
+  deleteDraft: 'outbox:delete',
+  replyDraft: 'outbox:reply',
 } as const
 
 /** Custom scheme that serves sanitized message bodies into a sandboxed iframe. */
@@ -90,6 +97,14 @@ export interface MessageSummary {
   starred: boolean
 }
 
+/** `filename` is the sender's name for the file: show it as text only. */
+export interface AttachmentSummary {
+  id: string
+  filename: string
+  mimeType: string
+  size: number
+}
+
 export type SyncState = 'ok' | 'offline' | 'auth_expired' | 'rate_limited' | 'error'
 
 export interface SyncStatus {
@@ -98,7 +113,7 @@ export interface SyncStatus {
 }
 
 export type OpenMessageResult =
-  | { ok: true; message: MessageSummary; labels: string[]; accountEmail: string; provider: ProviderType; bodyUrl: string | null; attachmentCount: number }
+  | { ok: true; message: MessageSummary; labels: string[]; accountEmail: string; provider: ProviderType; bodyUrl: string | null; attachments: AttachmentSummary[] }
   | { ok: false; error: SyncState | 'not_found' }
 
 /**
@@ -119,6 +134,45 @@ export type ActionResult =
   | { ok: true; message: MessageSummary; labels: string[] }
   | { ok: false; error: SyncState | 'not_found' | 'needs_permission' }
 
+export type OutboxState = 'draft' | 'queued' | 'sending' | 'sent' | 'failed' | 'unknown'
+
+/** What the compose window saves. To/Cc/Bcc are the text as typed; they are checked when the message is sent. */
+export interface DraftInput {
+  /** null = a new draft. */
+  id: string | null
+  /** The account it is sent from. */
+  accountId: string | null
+  to: string
+  cc: string
+  bcc: string
+  subject: string
+  body: string
+  /** The message (same account) this answers; null for a new or forwarded message. */
+  replyTo: string | null
+}
+
+export interface OutboxItem extends DraftInput {
+  id: string
+  /**
+   * `sent` only after the provider returned an id. `failed`: the provider refused it, nothing went out. `unknown`: it
+   * may have been delivered (the connection dropped or the app quit mid-send); check Sent before sending again.
+   */
+  state: OutboxState
+  /** A short code for failed/unknown (e.g. unauthorized, rate_limited, network, interrupted). */
+  error: string | null
+  updatedAt: number
+}
+
+export type SendOutcome =
+  | { ok: true; item: OutboxItem }
+  /** Nothing was queued: the message has to be fixed first (or is already being sent). */
+  | { ok: false; error: 'not_found' | 'busy' | 'no_account' | 'bad_recipients' | 'no_recipients' }
+
+export const REPLY_MODES = ['reply', 'replyAll', 'forward'] as const
+export type ReplyMode = (typeof REPLY_MODES)[number]
+
+export type SaveAttachmentResult = { ok: true; name: string } | { ok: false; error: SyncState | 'not_found' | 'save_failed' }
+
 export interface MailpilotApi {
   getInfo(): Promise<AppInfo>
   listAccounts(): Promise<AccountSummary[]>
@@ -138,4 +192,17 @@ export interface MailpilotApi {
   openMessage(accountId: string, messageId: string): Promise<OpenMessageResult>
   /** Changes a message at Gmail; the local copy changes only after Gmail confirms. */
   messageAction(accountId: string, messageId: string, action: MessageAction): Promise<ActionResult>
+  /** Unread messages in each account's Inbox. */
+  unreadCounts(): Promise<{ accountId: string; unread: number }[]>
+  /** Downloads one attachment into Downloads/Harbor Mail under a safe name and shows it in Finder. Never opens it. */
+  saveAttachment(accountId: string, messageId: string, attachmentId: string): Promise<SaveAttachmentResult>
+  /** Drafts and messages not confirmed sent, newest first. */
+  listOutbox(): Promise<OutboxItem[]>
+  /** Creates or updates a draft; null if it can no longer be edited (it is being sent or was sent). */
+  saveDraft(draft: DraftInput): Promise<OutboxItem | null>
+  /** Sends a saved draft and resolves with its final state: `sent` only once the provider confirmed it. */
+  sendDraft(id: string): Promise<SendOutcome>
+  deleteDraft(id: string): Promise<boolean>
+  /** A prefilled (unsaved) reply or forward of a message. */
+  replyDraft(accountId: string, messageId: string, mode: ReplyMode): Promise<DraftInput | null>
 }

@@ -1,12 +1,15 @@
 import { app, BrowserWindow, ipcMain, Menu, protocol, safeStorage, session, shell } from 'electron'
-import { join } from 'node:path'
+import { basename, join } from 'node:path'
 import { z } from 'zod'
 import { GOOGLE_ENDPOINTS, type Fetch } from '../core/google/oauth'
 import type { HttpFetch } from '../core/openinbox/client'
-import { IPC, MESSAGE_ACTIONS, MESSAGE_SCHEME, type AppInfo } from '../shared/api'
+import { errorCode } from '../core/provider'
+import { IPC, MESSAGE_ACTIONS, MESSAGE_SCHEME, REPLY_MODES, type AppInfo, type SaveAttachmentResult } from '../shared/api'
 import { AccountService } from './accounts'
-import { MailService } from './mail'
-import { getMessage, listLabels, queryMessages } from './mail-store'
+import { attachmentsDir, saveAttachment } from './attachments'
+import { MailService, syncStateOf } from './mail'
+import { getMessage, listLabels, queryMessages, unreadCounts } from './mail-store'
+import { OutboxService } from './outbox'
 import { makeMessageHandler } from './message-protocol'
 import { hasFts5, openDatabase, schemaVersion } from './storage/db'
 import { isAppUrl, isSafeExternalUrl, makeHandler, secureWebPreferences } from './security'
@@ -117,6 +120,13 @@ void app.whenReady().then(() => {
     httpFetch: fetchWithTimeout as unknown as HttpFetch,
   })
   const mail = new MailService(db, accounts, fetchWithTimeout)
+  const outbox = new OutboxService(
+    db,
+    accounts,
+    (a, m) => mail.send(a, m),
+    (a, m) => mail.openMessage(a, m),
+  )
+  outbox.recover()
   session.defaultSession.protocol.handle(
     MESSAGE_SCHEME,
     makeMessageHandler((a, m) => {
@@ -147,6 +157,54 @@ void app.whenReady().then(() => {
     makeHandler(IPC.messageAction, messageRef.extend({ action: z.enum(MESSAGE_ACTIONS) }), entryUrl, (p) =>
       mail.act(p.accountId, p.messageId, p.action),
     ),
+  )
+  ipcMain.handle(IPC.unreadCounts, makeHandler(IPC.unreadCounts, z.undefined(), entryUrl, () => unreadCounts(db)))
+  ipcMain.handle(
+    IPC.saveAttachment,
+    makeHandler(IPC.saveAttachment, messageRef.extend({ attachmentId: z.string().regex(/^[0-9.]{1,32}$/) }), entryUrl, async (p): Promise<SaveAttachmentResult> => {
+      let file: Awaited<ReturnType<typeof mail.attachment>>
+      try {
+        file = await mail.attachment(p.accountId, p.messageId, p.attachmentId)
+      } catch (e) {
+        return { ok: false, error: errorCode(e) === 'not_found' ? 'not_found' : syncStateOf(e) }
+      }
+      try {
+        // Test runs (throwaway profile) keep downloads inside that profile and do not open Finder.
+        const test = process.env.MAILPILOT_USER_DATA
+        const path = saveAttachment(attachmentsDir(test ? join(test, 'Downloads') : app.getPath('downloads')), file.filename, file.data)
+        if (!test) shell.showItemInFolder(path) // reveal only: the file is never opened or run by the app
+        return { ok: true, name: basename(path) }
+      } catch {
+        return { ok: false, error: 'save_failed' }
+      }
+    }),
+  )
+  const outboxId = z.uuid()
+  const line = (max: number) => z.string().max(max)
+  ipcMain.handle(IPC.listOutbox, makeHandler(IPC.listOutbox, z.undefined(), entryUrl, () => outbox.list()))
+  ipcMain.handle(
+    IPC.saveDraft,
+    makeHandler(
+      IPC.saveDraft,
+      z.strictObject({
+        id: outboxId.nullable(),
+        accountId: accountId.nullable(),
+        to: line(10_000),
+        cc: line(10_000),
+        bcc: line(10_000),
+        subject: line(998),
+        body: line(1_000_000),
+        replyTo: z.string().regex(/^[0-9a-f]{1,32}$/).nullable(),
+      }),
+      entryUrl,
+      (d) => outbox.save(d),
+    ),
+  )
+  ipcMain.handle(IPC.sendDraft, makeHandler(IPC.sendDraft, outboxId, entryUrl, (id) => outbox.send(id)))
+  ipcMain.handle(IPC.deleteDraft, makeHandler(IPC.deleteDraft, outboxId, entryUrl, (id) => outbox.delete(id)))
+  ipcMain.handle(
+    IPC.replyDraft,
+    makeHandler(IPC.replyDraft, messageRef.extend({ mode: z.enum(REPLY_MODES) }), entryUrl, (p) => outbox.reply(p.accountId, p.messageId, p.mode)),
   )
   ipcMain.handle(IPC.listAccounts, makeHandler(IPC.listAccounts, z.undefined(), entryUrl, () => accounts.list()))
   ipcMain.handle(IPC.checkAccounts, makeHandler(IPC.checkAccounts, z.undefined(), entryUrl, () => accounts.check()))

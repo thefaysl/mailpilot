@@ -49,6 +49,14 @@ export class FakeOpenInbox {
   failedLogins = 0
   maxFailedLogins = 5
   network = true
+  /** Drafts saved through POST /drafts (the body as sent), by id; `status` moves to sent/failed on /send. */
+  drafts = new Map<number, { input: Json; threadId: number; status: string }>()
+  /** What POST /drafts/:id/send answers: 'sent', or 'failed' when no mail provider takes the message. */
+  sendStatus = 'sent'
+  /** Carry the request out, then drop the connection before the answer arrives (return true for that path). */
+  dropAfter: ((path: string) => boolean) | null = null
+  /** Attachment bytes by id. */
+  files = new Map<number, Uint8Array>()
   /** Every request, for assertions: method, path and the headers sent. */
   requests: { method: string; path: string; headers: Record<string, string>; body?: unknown }[] = []
   private n = 0
@@ -95,7 +103,22 @@ export class FakeOpenInbox {
     return `${prefix}${++this.n}x${Math.random().toString(36).slice(2, 10)}`
   }
 
+  /** Adds an attachment to a thread's last message; returns its id. `stored: false` = the server did not keep the file. */
+  addAttachment(threadId: number, filename: string, bytes = new TextEncoder().encode('file bytes'), stored = true): number {
+    const id = this.nextId++
+    const m = this.threads.get(threadId)!.messages.at(-1)!
+    m.attachments = [...((m.attachments as Json[] | undefined) ?? []), { id, filename, contentType: 'application/pdf', size: bytes.length, inline: false, contentId: null, stored }]
+    this.files.set(id, bytes)
+    return id
+  }
+
   fetch: HttpFetch = async (raw, init) => {
+    const res = await this.handle(raw, init)
+    if (this.dropAfter?.(new URL(raw).pathname.replace(/^\/api/, ''))) throw new TypeError('fetch failed')
+    return res
+  }
+
+  private handle: HttpFetch = async (raw, init) => {
     if (!this.network) throw new TypeError('fetch failed')
     const url = new URL(raw)
     const path = url.pathname.replace(/^\/api/, '')
@@ -115,6 +138,7 @@ export class FakeOpenInbox {
       json: async () => structuredClone(json),
     })
     const error = (status: number, code: string) => reply(status, { error: { code, message: 'fake' } })
+    const reply200 = (json: unknown) => reply(200, json)
     const session = cookies.oi_session ? this.sessions.get(cookies.oi_session) : undefined
 
     if (init.method !== 'GET') {
@@ -196,6 +220,41 @@ export class FakeOpenInbox {
     if (bodyPath) {
       const m = [...this.threads.values()].flatMap((t) => t.messages).find((x) => x.id === Number(bodyPath[1]))
       return m ? reply(200, { text: m.text, html: m.html, headers: [] }) : error(404, 'not_found')
+    }
+    if (path === '/drafts' && init.method === 'POST') {
+      const b = body as Json
+      const box = mine.find((m) => m.id === b.mailboxId)
+      if (!box) return error(404, 'not_found')
+      if (!box.canSend) return error(403, 'forbidden')
+      if (b.from !== box.address) return error(400, 'bad_from')
+      const reply = b.replyToMessageId as number | null
+      const parent = reply === null ? undefined : [...this.threads.values()].find((t) => t.messages.some((m) => m.id === reply))
+      if (reply !== null && !parent) return error(404, 'not_found')
+      const id = this.nextId++
+      const threadId = parent ? (parent.summary.id as number) : this.nextId++
+      this.drafts.set(id, { input: b, threadId, status: 'draft' })
+      return reply200({ id, threadId, attachments: [] })
+    }
+    const draft = /^\/drafts\/(\d+)(\/send)?$/.exec(path)
+    if (draft) {
+      const d = this.drafts.get(Number(draft[1]))
+      if (!d || d.status !== 'draft') return error(404, 'not_found')
+      if (init.method === 'DELETE') {
+        this.drafts.delete(Number(draft[1]))
+        return reply200({ ok: true })
+      }
+      if (!draft[2]) return error(404, 'not_found')
+      const to = [d.input.to, d.input.cc, d.input.bcc].flat() as unknown[]
+      if (!to.length) return error(400, 'bad_request')
+      d.status = this.sendStatus
+      this.bump(d.input.mailboxId as number)
+      return reply200(this.sendStatus === 'failed' ? { status: 'failed', error: 'No provider accepted it' } : { status: this.sendStatus })
+    }
+    const file = /^\/attachments\/(\d+)$/.exec(path)
+    if (file) {
+      const bytes = this.files.get(Number(file[1]))
+      if (!bytes) return error(404, 'not_found')
+      return { ok: true, status: 200, headers: { getSetCookie: () => set }, json: async () => null, arrayBuffer: async () => bytes.slice().buffer }
     }
     if (path === '/threads/actions') {
       const b = body as unknown as { threadIds: number[]; action: string }

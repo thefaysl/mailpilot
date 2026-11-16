@@ -6,7 +6,7 @@ import { AuthExpiredError, type AccountService } from '../../src/main/accounts'
 import { MailService } from '../../src/main/mail'
 import { getMessage } from '../../src/main/mail-store'
 import { openDatabase } from '../../src/main/storage/db'
-import { FakeGmail } from './fake-gmail'
+import { fullFixtures, FakeGmail } from './fake-gmail'
 
 let db: Database.Database
 let g: FakeGmail
@@ -82,10 +82,36 @@ describe('MailService.openMessage', () => {
 
   it('fetches the full message once, stores the sanitized body, then serves from cache', async () => {
     const res = await service().openMessage(accountId, '18f0000000000001')
-    expect(res).toMatchObject({ ok: true, accountEmail: 'owner@example.com', attachmentCount: 0 })
+    expect(res).toMatchObject({ ok: true, accountEmail: 'owner@example.com', attachments: [] })
     expect(res.ok && res.bodyUrl).toBe(`mailpilot-message://${accountId}/18f0000000000001`)
     expect(getMessage(db, accountId, '18f0000000000001')!.bodyHtml).toMatch(/^<p>Body \d+<\/p>$/)
     await service().openMessage(accountId, '18f0000000000001')
+    expect(g.calls.filter((c) => c.includes('format=full'))).toHaveLength(1)
+  })
+
+  it('lists attachments with the body; only listed ones can be downloaded', async () => {
+    const withFiles = fullFixtures[3]! // recorded message with five attachments
+    g.add(withFiles)
+    await service().syncAll()
+    const res = await service().openMessage(accountId, withFiles.id)
+    expect(res.ok && res.attachments.map((a) => [a.id, a.filename])).toEqual([1, 2, 3, 4, 5].map((n) => [String(n), `attachment-${n}.png`]))
+    const file = await service().attachment(accountId, withFiles.id, '1')
+    expect(Buffer.from(file.data).toString()).toBe('png bytes 1')
+    g.calls = []
+    await expect(service().attachment(accountId, withFiles.id, '0.1')).rejects.toMatchObject({ code: 'not_found' }) // a body part, not an attachment
+    await expect(service().attachment(accountId, '18f0000000000001', '1')).rejects.toMatchObject({ code: 'not_found' })
+    expect(g.calls).toEqual([]) // refused locally: Gmail was not asked
+  })
+
+  it('a body cached before attachments were listed (only a count) is read once more', async () => {
+    const withFiles = fullFixtures[3]!
+    g.add(withFiles)
+    await service().syncAll()
+    db.prepare(`UPDATE email_messages SET body_html = '<p>old</p>', attachment_count = 5 WHERE provider_message_id = ?`).run(withFiles.id)
+    g.calls = []
+    const res = await service().openMessage(accountId, withFiles.id)
+    expect(res.ok && res.attachments).toHaveLength(5)
+    await service().openMessage(accountId, withFiles.id)
     expect(g.calls.filter((c) => c.includes('format=full'))).toHaveLength(1)
   })
 

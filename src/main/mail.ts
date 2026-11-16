@@ -5,12 +5,18 @@ import { GMAIL_API, GmailClient } from '../core/gmail/client'
 import { gmailSession } from '../core/gmail/session'
 import type { Fetch } from '../core/google/oauth'
 import { openInboxSession } from '../core/openinbox/session'
-import { errorCode, type MailSession } from '../core/provider'
-import type { ActionResult, MessageAction, OpenMessageResult, SyncState, SyncStatus } from '../shared/api'
+import type { OutgoingMessage } from '../core/compose'
+import { errorCode, type AttachmentData, type MailSession } from '../core/provider'
+import type { AccountSummary, ActionResult, MessageAction, OpenMessageResult, SyncState, SyncStatus } from '../shared/api'
 import { AuthExpiredError, type AccountService } from './accounts'
 import { applyLabels, deleteMessage, getMessage, mailStore, saveBody } from './mail-store'
 import { messageUrl } from './message-protocol'
 import { sanitizeEmailHtml } from './sanitize'
+
+/** The attachment asked for is not one the message is known to have. */
+export class NotListedError extends Error {
+  readonly code = 'not_found'
+}
 
 export function syncStateOf(e: unknown): SyncState {
   if (e instanceof AuthExpiredError) return 'auth_expired'
@@ -70,10 +76,10 @@ export class MailService {
   /** Runs `fn` with the account's provider session (the provider contract), with each provider's auth handling. */
   private async withSession<T>(accountId: string, fn: (s: MailSession) => Promise<T>): Promise<T> {
     const account = this.accounts.list().find((a) => a.id === accountId)
-    if (account?.provider !== 'openinbox') return this.withAuthRetry(accountId, () => fn(gmailSession(this.client(accountId))))
+    if (account?.provider !== 'openinbox') return this.withAuthRetry(accountId, () => fn(gmailSession(this.client(accountId), account?.email)))
     const client = this.accounts.openInboxClient(accountId)
     try {
-      return await fn(openInboxSession(client, { exclude: this.claimedBefore(accountId) }))
+      return await fn(openInboxSession(client, { exclude: this.claimedBefore(accountId), email: account.email }))
     } catch (e) {
       // OpenInbox sessions cannot be refreshed without the password, which is never stored: sign in again.
       if (errorCode(e) === 'unauthorized') this.accounts.markAuthExpired(accountId)
@@ -120,28 +126,51 @@ export class MailService {
     const account = this.accounts.list().find((a) => a.id === accountId)
     const cached = account && getMessage(this.db, accountId, messageId)
     if (!account || !cached) return { ok: false, error: 'not_found' }
-    let { bodyHtml, bodyText, attachmentCount } = cached
-    if (bodyHtml === null && bodyText === null) {
+    let { bodyHtml, bodyText, attachments } = cached
+    // A body cached before attachments were listed (schema v3) knows only how many it has: read it once more.
+    const unlisted = (cached.attachmentCount ?? 0) > 0 && attachments.length === 0
+    if ((bodyHtml === null && bodyText === null) || unlisted) {
       try {
         const body = await this.withSession(accountId, (s) => s.body(messageId))
         bodyHtml = body.html === null ? null : sanitizeEmailHtml(body.html).html
         bodyText = body.text
-        attachmentCount = body.attachmentCount
-        saveBody(this.db, accountId, messageId, bodyHtml, bodyText ?? (bodyHtml === null ? '' : null), attachmentCount)
+        attachments = body.attachments
+        saveBody(this.db, accountId, messageId, bodyHtml, bodyText ?? (bodyHtml === null ? '' : null), attachments)
       } catch (e) {
+        if (unlisted && (bodyHtml !== null || bodyText !== null)) return this.opened(account, cached, bodyHtml, bodyText) // show what is saved
         if (errorCode(e) === 'not_found') return { ok: false, error: 'not_found' }
         return { ok: false, error: syncStateOf(e) }
       }
     }
+    return this.opened(account, { ...cached, attachments }, bodyHtml, bodyText)
+  }
+
+  private opened(
+    account: AccountSummary,
+    cached: NonNullable<ReturnType<typeof getMessage>>,
+    bodyHtml: string | null,
+    bodyText: string | null,
+  ): OpenMessageResult {
     return {
       ok: true,
       message: cached.summary,
       labels: cached.labels,
       accountEmail: account.email,
       provider: account.provider,
-      bodyUrl: bodyHtml !== null || bodyText ? messageUrl(accountId, messageId) : null,
-      attachmentCount: attachmentCount ?? 0,
+      bodyUrl: bodyHtml !== null || bodyText ? messageUrl(account.id, cached.summary.id) : null,
+      attachments: cached.attachments,
     }
+  }
+
+  /** Sends through the account's provider (the outbox decides what the outcome means). Rejects with a SendError. */
+  send(accountId: string, message: OutgoingMessage): Promise<{ id: string }> {
+    return this.withSession(accountId, (s) => s.send(message))
+  }
+
+  /** Downloads one attachment of a cached message; only ids listed for that message are accepted. */
+  async attachment(accountId: string, messageId: string, attachmentId: string): Promise<AttachmentData> {
+    if (!getMessage(this.db, accountId, messageId)?.attachments.some((a) => a.id === attachmentId)) throw new NotListedError()
+    return this.withSession(accountId, (s) => s.attachment(messageId, attachmentId))
   }
 
   /**

@@ -1,0 +1,27 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "Harbor Mail",
+  "version": "0.1.0",
+  "identifier": "local.harbormail.rust",
+  "build": {
+    "frontendDist": "../ui/dist",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": { "script": "trunk build --release", "cwd": "../ui" },
+    "beforeDevCommand": { "script": "trunk serve", "cwd": "../ui" }
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "macOSPrivateApi": true,
+    "windows": [],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' ipc: http://ipc.localhost; base-uri 'none'; form-action 'none'; frame-src mailpilot-message:; object-src 'none'",
+      "devCsp": "default-src 'self'; script-src 'self' 'unsafe-inline' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; connect-src 'self' ipc: http://ipc.localhost ws://localhost:1420; frame-src mailpilot-message:"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": ["app"],
+    "icon": ["../../brand/icon/harbor-app-icon-32.png", "../../brand/icon/harbor-app-icon-128.png", "../../brand/icon/harbor-app-icon-256.png", "../../build/icon.icns"],
+    "macOS": { "signingIdentity": "-" }
+  }
+}

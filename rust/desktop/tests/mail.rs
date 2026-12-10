@@ -1,0 +1,299 @@
+//! Sync, reading and actions on the real SQLite cache, for both providers.
+mod support;
+
+use harbor_core::api::{AccountStatus, Action, Failure, MessageQuery, SyncState, visible_in};
+use harbor_core::provider::{Changes, Folder, MessageRecord, ProviderError, SyncStore};
+use harbor_desktop::store::{self, SqliteStore};
+use std::sync::atomic::Ordering;
+use support::common::body_of;
+use support::common::gmail::{clone_message, metadata};
+use support::common::openinbox::PASSWORD;
+use support::{Rig, memory_db, openinbox_settings, rig};
+
+const UNREAD: &str = "18f0000000000002"; // unread, in INBOX, not starred (recorded)
+
+fn query(account: Option<&str>, label: &str) -> MessageQuery {
+    MessageQuery {
+        account_id: account.map(String::from),
+        label_id: label.into(),
+        unread_only: false,
+        starred_only: false,
+    }
+}
+
+fn ids(r: &Rig, account: Option<&str>, label: &str) -> Vec<String> {
+    store::query_messages(&r.db.lock(), &query(account, label))
+        .unwrap()
+        .into_iter()
+        .map(|m| m.id)
+        .collect()
+}
+
+async fn gmail(r: &Rig) -> String {
+    let id = r.accounts.connect_gmail().await.unwrap().id;
+    assert!(r.mail.sync_all().await.unwrap().iter().all(|s| s.state == SyncState::Ok));
+    id
+}
+
+async fn openinbox(r: &Rig, threads: u64) -> String {
+    {
+        let mut s = r.world.openinbox.state();
+        let mailbox = s.mailbox_id(0);
+        for _ in 0..threads {
+            s.add_thread(mailbox, 1);
+        }
+    }
+    let id = r.accounts.connect_openinbox(&openinbox_settings(PASSWORD, "")).await.unwrap().id;
+    r.mail.sync_all().await.unwrap();
+    id
+}
+
+#[tokio::test]
+async fn both_providers_merge_into_one_inbox_and_one_failing_account_does_not_stop_the_other() {
+    let r = rig();
+    let g = gmail(&r).await;
+    let oi = openinbox(&r, 3).await;
+    let all = store::query_messages(&r.db.lock(), &query(None, "INBOX")).unwrap();
+    assert!(all.iter().any(|m| m.account_id == g) && all.iter().any(|m| m.account_id == oi));
+    assert!(all.windows(2).all(|w| w[0].date >= w[1].date));
+    r.world.openinbox.state().network = false;
+    let states: Vec<SyncState> = r.mail.sync_all().await.unwrap().into_iter().map(|s| s.state).collect();
+    assert_eq!(states, [SyncState::Ok, SyncState::Offline]);
+    let unread: i64 = store::unread_counts(&r.db.lock()).unwrap().iter().map(|u| u.unread).sum();
+    assert!(unread > 0);
+}
+
+#[tokio::test]
+async fn new_and_removed_mail_and_a_resync_keep_the_cache_exact() {
+    let r = rig();
+    let g = gmail(&r).await;
+    let new = clone_message(&metadata(1), 70);
+    let added = new["id"].as_str().unwrap().to_string();
+    r.world.gmail.state().add(new);
+    r.world.gmail.state().remove(UNREAD);
+    r.mail.sync_one(&g).await;
+    let now = ids(&r, Some(&g), "INBOX");
+    assert!(now.contains(&added) && !now.contains(&UNREAD.to_string()));
+    r.world.gmail.state().min_history_id = 10_000_000;
+    r.world.gmail.state().messages.retain(|m| m["id"] == added.as_str());
+    assert_eq!(r.mail.sync_one(&g).await.state, SyncState::Ok);
+    assert_eq!(ids(&r, Some(&g), "INBOX"), [added]);
+}
+
+#[test]
+fn the_store_applies_everything_at_once_and_drops_a_stale_body() {
+    let db = memory_db();
+    db.lock()
+        .execute(
+            "INSERT INTO email_accounts VALUES ('a', 'openinbox', 'x', 'a@b.c', 'connected', 'r', 't', 't')",
+            [],
+        )
+        .unwrap();
+    let mut cache = SqliteStore {
+        db: db.clone(),
+        account_id: "a".into(),
+    };
+    let record = |id: &str, date: i64| MessageRecord {
+        id: id.into(),
+        thread_id: id.into(),
+        label_ids: vec!["INBOX".into()],
+        date,
+        ..Default::default()
+    };
+    let changes = |upserts: Vec<MessageRecord>, keep: &[&str]| Changes {
+        labels: vec![Folder {
+            id: "INBOX".into(),
+            name: "INBOX".into(),
+            system: true,
+        }],
+        upserts,
+        cursor: "1".into(),
+        keep_only: Some(keep.iter().map(|s| s.to_string()).collect()),
+        ..Default::default()
+    };
+    cache.apply(changes(vec![record("1", 10), record("2", 10)], &["1", "2"])).unwrap();
+    store::save_body(&mut db.lock(), "a", "1", Some("<p>old</p>"), None, &[]).unwrap();
+    cache.apply(changes(vec![record("1", 10)], &["1"])).unwrap();
+    let get = || store::get_message(&db.lock(), "a", "1").unwrap().unwrap();
+    assert_eq!(get().body_html.as_deref(), Some("<p>old</p>"));
+    assert!(store::get_message(&db.lock(), "a", "2").unwrap().is_none(), "keep_only removed it");
+    cache.apply(changes(vec![record("1", 11)], &["1"])).unwrap();
+    assert_eq!(get().body_html, None, "a newer message in the thread");
+    assert_eq!(cache.cursor().as_deref(), Some("1"));
+    assert_eq!(store::list_labels(&db.lock(), "a").unwrap()[0].name, "Inbox");
+}
+
+#[tokio::test]
+async fn a_body_is_fetched_once_stored_sanitized_and_attachments_are_listed() {
+    let r = rig();
+    r.world.gmail.state().add(body_of("gmail/messages.get.full.4"));
+    let g = gmail(&r).await;
+    let id = body_of("gmail/messages.get.full.4")["id"].as_str().unwrap().to_string();
+    let opened = r.mail.open_message(&g, &id).await.unwrap();
+    assert_eq!(opened.body_url.as_deref(), Some(format!("mailpilot-message://localhost/{g}/{id}").as_str()));
+    assert!(!opened.attachments.is_empty());
+    r.world.gmail.state().calls.clear();
+    r.mail.open_message(&g, &id).await.unwrap();
+    assert!(r.world.gmail.state().calls.is_empty(), "served from the cache");
+    let file = r.mail.attachment(&g, &id, "1").await.unwrap();
+    assert_eq!(file.data, b"png bytes 1");
+    r.world.gmail.state().calls.clear();
+    assert_eq!(r.mail.attachment(&g, &id, "999").await.unwrap_err(), ProviderError::NotFound);
+    assert!(r.world.gmail.state().calls.is_empty(), "an unlisted id never reaches the provider");
+}
+
+#[tokio::test]
+async fn nothing_changes_locally_unless_the_provider_confirms() {
+    let r = rig();
+    let g = gmail(&r).await;
+    let labels = || store::get_message(&r.db.lock(), &g, UNREAD).unwrap().unwrap().labels;
+    let before = labels();
+    for (state, failure) in [(500, Failure::Error), (429, Failure::RateLimited)] {
+        r.world.gmail.state().fail = Some((format!("/messages/{UNREAD}/modify"), state, "backendError"));
+        assert_eq!(r.mail.act(&g, UNREAD, Action::Star).await.unwrap_err(), failure);
+        assert_eq!(labels(), before);
+    }
+    r.world.gmail.state().fail = None;
+    r.world.gmail.state().can_modify = false;
+    assert_eq!(r.mail.act(&g, UNREAD, Action::Star).await.unwrap_err(), Failure::NeedsPermission);
+    r.world.gmail.state().can_modify = true;
+    r.world.gmail.state().network = false;
+    assert_eq!(r.mail.act(&g, UNREAD, Action::Star).await.unwrap_err(), Failure::Offline);
+    assert_eq!(labels(), before);
+    r.world.gmail.state().network = true;
+    let done = r.mail.act(&g, UNREAD, Action::Trash).await.unwrap();
+    assert!(done.labels.contains(&"TRASH".to_string()) && !visible_in(&done.labels, "INBOX"));
+    assert!(!ids(&r, Some(&g), "INBOX").contains(&UNREAD.to_string()));
+}
+
+#[tokio::test]
+async fn a_message_gone_at_the_provider_leaves_the_cache_and_unknown_ids_make_no_call() {
+    let r = rig();
+    let g = gmail(&r).await;
+    r.world.gmail.state().remove(UNREAD);
+    assert_eq!(r.mail.act(&g, UNREAD, Action::Read).await.unwrap_err(), Failure::NotFound);
+    assert!(!ids(&r, Some(&g), "INBOX").contains(&UNREAD.to_string()));
+    r.world.gmail.state().calls.clear();
+    assert_eq!(r.mail.act(&g, "abc123", Action::Read).await.unwrap_err(), Failure::NotFound);
+    assert!(r.world.gmail.state().calls.is_empty());
+}
+
+#[tokio::test]
+async fn two_actions_on_one_message_arrive_in_order() {
+    let r = rig();
+    let g = gmail(&r).await;
+    let (a, b) = tokio::join!(r.mail.act(&g, UNREAD, Action::Star), r.mail.act(&g, UNREAD, Action::Unstar));
+    assert!(a.is_ok() && !b.unwrap().message.starred);
+}
+
+#[tokio::test]
+async fn a_refused_token_is_refreshed_once_and_an_ended_openinbox_session_means_sign_in_again() {
+    let r = rig();
+    let g = gmail(&r).await;
+    let oi = openinbox(&r, 1).await;
+    r.world.gmail.state().token = "access-2".into(); // the cached one is now refused
+    r.world.token_calls.lock().unwrap().clear();
+    assert!(r.mail.act(&g, UNREAD, Action::Star).await.is_ok());
+    assert_eq!(r.world.token_calls.lock().unwrap().len(), 1);
+    r.world.openinbox.state().sessions.clear();
+    assert_eq!(r.mail.sync_one(&oi).await.state, SyncState::AuthExpired);
+    assert_eq!(r.accounts.find(&oi).unwrap().status, AccountStatus::AuthExpired);
+    assert!(r.world.token_calls.lock().unwrap().len() == 1, "no Google call for OpenInbox");
+}
+
+#[tokio::test]
+async fn a_revoked_google_grant_shows_as_expired_not_as_a_generic_error() {
+    let r = rig();
+    let g = gmail(&r).await;
+    r.accounts.invalidate_access_token(&g);
+    r.world.grant_revoked.store(true, Ordering::SeqCst);
+    assert_eq!(r.mail.sync_one(&g).await.state, SyncState::AuthExpired);
+    assert_eq!(r.mail.act(&g, UNREAD, Action::Star).await.unwrap_err(), Failure::AuthExpired);
+}
+
+#[test]
+fn the_same_provider_id_in_two_accounts_is_two_messages_and_removing_one_account_removes_only_its_mail() {
+    let db = memory_db();
+    for (id, email) in [("a", "a@x.y"), ("b", "b@x.y")] {
+        db.lock()
+            .execute(
+                "INSERT INTO email_accounts VALUES (?, 'gmail', ?, ?, 'connected', ?, 't', 't')",
+                [id, id, email, id],
+            )
+            .unwrap();
+        let record = MessageRecord {
+            id: "abc1".into(),
+            thread_id: "abc1".into(),
+            label_ids: vec!["INBOX".into()],
+            date: 1,
+            ..Default::default()
+        };
+        let mut cache = SqliteStore {
+            db: db.clone(),
+            account_id: id.into(),
+        };
+        cache
+            .apply(Changes {
+                upserts: vec![record],
+                cursor: "1".into(),
+                ..Default::default()
+            })
+            .unwrap();
+        let file = harbor_core::api::AttachmentInfo {
+            id: "1".into(),
+            filename: "f".into(),
+            mime_type: "text/plain".into(),
+            size: 1,
+        };
+        store::save_body(&mut db.lock(), id, "abc1", Some("<p>x</p>"), None, &[file]).unwrap();
+    }
+    let owners = || {
+        store::query_messages(&db.lock(), &query(None, "INBOX"))
+            .unwrap()
+            .into_iter()
+            .map(|m| m.account_id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(owners(), ["a", "b"]);
+    db.lock().execute("DELETE FROM email_accounts WHERE id = 'a'", []).unwrap();
+    assert_eq!(owners(), ["b"]);
+    for table in ["email_messages", "message_folder_memberships", "message_attachments", "sync_states"] {
+        let left: String = db
+            .lock()
+            .query_row(&format!("SELECT group_concat(account_id) FROM {table}"), [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, "b", "{table}");
+    }
+}
+
+#[tokio::test]
+async fn a_mailbox_two_logins_can_see_is_synced_by_the_earlier_login_only() {
+    let r = rig();
+    let (first, second) = {
+        let mut s = r.world.openinbox.state();
+        let (first, second) = (s.mailbox_id(0), s.mailbox_id(1));
+        s.add_thread(first, 1);
+        s.add_thread(second, 1);
+        (first, second)
+    };
+    // An earlier login on the same server that already owns the first mailbox.
+    r.db.lock().execute("INSERT INTO email_accounts VALUES ('earlier', 'openinbox', 'other@x at https://mail.faysl.example', 'other@x', 'connected', 'r', '2020-01-01', '2020-01-01')", []).unwrap();
+    r.db.lock()
+        .execute("INSERT INTO sync_states VALUES ('earlier', ?, NULL)", [format!("{{\"{first}\":1}}")])
+        .unwrap();
+    let mine = r.accounts.connect_openinbox(&openinbox_settings(PASSWORD, "")).await.unwrap().id;
+    assert_eq!(r.mail.sync_one(&mine).await.state, SyncState::Ok);
+    let cursor = store::cursor(&r.db.lock(), &mine).unwrap();
+    assert!(cursor.contains(&second.to_string()) && !cursor.contains(&first.to_string()), "{cursor}");
+    assert_eq!(ids(&r, Some(&mine), "INBOX").len(), 1);
+}
+
+#[tokio::test]
+async fn the_newest_session_cookie_is_kept_so_a_rotating_server_does_not_sign_you_out() {
+    let r = rig();
+    let id = openinbox(&r, 1).await;
+    r.world.openinbox.state().rotate_sessions = true;
+    for _ in 0..2 {
+        assert_eq!(r.mail.sync_one(&id).await.state, SyncState::Ok);
+    }
+}

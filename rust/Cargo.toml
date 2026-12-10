@@ -1,0 +1,12 @@
+[workspace]
+resolver = "2"
+members = ["core", "desktop", "ui"]
+default-members = ["core", "desktop"]
+
+[profile.release]
+lto = true
+codegen-units = 1
+
+# The window downloads nothing, but a smaller module starts faster.
+[profile.release.package.harbor-ui]
+opt-level = "z"

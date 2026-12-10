@@ -17,6 +17,12 @@ Consequences:
   React Native app. Enforced by lint (P1 onward). IMAP needs raw TCP, so on mobile it will need a native socket
   module — accepted, decided later.
 
+## Rust rewrite (decided 2026-12-10)
+
+The owner decided to rewrite the app in Rust (Tauri + Leptos) with a new UI. The stages and decisions are in
+`docs/RUST.md`. The remaining Electron stages (P6, P7) move into the Rust plan; the Electron app stays in use until
+the Rust app reaches parity.
+
 ## Rules for every phase
 
 1. One phase per branch. A phase is not started until the previous one is reviewed and accepted (by Codex through

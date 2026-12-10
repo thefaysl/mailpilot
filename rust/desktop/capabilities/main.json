@@ -1,0 +1,29 @@
+{
+  "identifier": "main",
+  "description": "The main window may call exactly these commands, drag itself by its top strip and set the window theme.",
+  "windows": [
+    "main"
+  ],
+  "permissions": [
+    "allow-app-info",
+    "allow-list-accounts",
+    "allow-check-accounts",
+    "allow-connect-gmail",
+    "allow-connect-openinbox",
+    "allow-disconnect-account",
+    "allow-sync-mail",
+    "allow-list-labels",
+    "allow-list-messages",
+    "allow-open-message",
+    "allow-message-action",
+    "allow-unread-counts",
+    "allow-save-attachment",
+    "allow-list-outbox",
+    "allow-save-draft",
+    "allow-send-draft",
+    "allow-delete-draft",
+    "allow-reply-draft",
+    "core:window:allow-start-dragging",
+    "core:app:allow-set-app-theme"
+  ]
+}

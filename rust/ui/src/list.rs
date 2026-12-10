@@ -1,0 +1,262 @@
+//! The message list as a timetable: day headings, one time column, the account as a flag stripe plus its name.
+use crate::icons::{self, Icon};
+use crate::state::{Filter, Key, Sheet, State};
+use harbor_core::api::{MessageSummary, SyncState};
+use leptos::prelude::*;
+
+const MONTHS: [&str; 12] = [
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
+];
+const DAYS: [&str; 7] = ["Sunday", "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday"];
+
+pub fn date(ms: i64) -> js_sys::Date {
+    js_sys::Date::new(&wasm_bindgen::JsValue::from_f64(ms as f64))
+}
+
+pub fn clock(ms: i64) -> String {
+    let d = date(ms);
+    format!("{:02}:{:02}", d.get_hours(), d.get_minutes())
+}
+
+fn midnight(d: &js_sys::Date) -> f64 {
+    js_sys::Date::new_with_year_month_day(d.get_full_year(), d.get_month() as i32, d.get_date() as i32).get_time()
+}
+
+/// "Today", "Yesterday", a weekday within the week, else the date.
+pub fn day_name(ms: i64) -> String {
+    let (d, now) = (date(ms), js_sys::Date::new_0());
+    let days = ((midnight(&now) - midnight(&d)) / 86_400_000.0).round() as i64;
+    match days {
+        0 => "Today".into(),
+        1 => "Yesterday".into(),
+        2..=6 => DAYS[d.get_day() as usize].into(),
+        _ if d.get_full_year() == now.get_full_year() => format!("{} {}", d.get_date(), MONTHS[d.get_month() as usize]),
+        _ => format!("{} {} {}", d.get_date(), MONTHS[d.get_month() as usize], d.get_full_year()),
+    }
+}
+
+/// `Name <a@b.c>` → `Name`.
+pub fn sender(from: &str) -> String {
+    let name = from.split('<').next().unwrap_or("").trim().trim_matches('"');
+    if name.is_empty() {
+        from.trim().trim_matches(['<', '>']).to_string()
+    } else {
+        name.to_string()
+    }
+}
+
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Entry {
+    Day(String),
+    Message(Key),
+}
+
+fn entries(list: &[MessageSummary]) -> Vec<Entry> {
+    let mut out = Vec::new();
+    let mut day = String::new();
+    for m in list {
+        let name = day_name(m.date);
+        if name != day {
+            day.clone_from(&name);
+            out.push(Entry::Day(name));
+        }
+        out.push(Entry::Message((m.account_id.clone(), m.id.clone())));
+    }
+    out
+}
+
+#[component]
+fn Row(state: State, key: Key) -> impl IntoView {
+    let find = key.clone();
+    let message = Memo::new(move |_| {
+        state
+            .messages
+            .with(|l| l.as_ref().and_then(|l| l.iter().find(|m| m.account_id == find.0 && m.id == find.1).cloned()))
+    });
+    let (current, pick, account) = (key.clone(), key.clone(), key.0.clone());
+    move || {
+        message.get().map(|m| {
+            let (current, pick) = (current.clone(), pick.clone());
+            let flag = state.flag(&account);
+            // The account name only matters where several accounts share the list.
+            let name = (state.view.get().account.is_none()).then(|| state.short_name(&account));
+            view! {
+                <button
+                    type="button"
+                    class="row"
+                    class:unread=m.unread
+                    aria-current=move || (state.selected.get().as_ref() == Some(&current)).then_some("true")
+                    on:click=move |_| state.open(pick.clone())
+                >
+                    <span class="time num">{clock(m.date)}</span>
+                    <span class=format!("flag {flag}") aria-hidden="true"></span>
+                    <span class="what">
+                        <span class="line">
+                            <span class="from">{sender(&m.from)}</span>
+                            {m.unread.then(|| view! { <span class="sr">"unread"</span> })}
+                            {m.starred.then(|| view! { <svg class="icon star" viewBox="0 0 24 24" aria-hidden="true" inner_html=icons::STAR></svg><span class="sr">"starred"</span> })}
+                        </span>
+                        <span class="subject">{if m.subject.is_empty() { "(no subject)".to_string() } else { m.subject.clone() }}</span>
+                        <span class="line">
+                            <span class="preview">{m.snippet.clone()}</span>
+                            {name.map(|n| view! { <span class="acct">{n}</span> })}
+                        </span>
+                    </span>
+                </button>
+            }
+        })
+    }
+}
+
+fn problem(state: SyncState, many: bool) -> &'static str {
+    match state {
+        SyncState::Offline => "Offline. Saved mail is shown.",
+        SyncState::AuthExpired if many => "Sign-in expired. Connect them again to sync.",
+        SyncState::AuthExpired => "Sign-in expired. Connect it again to sync.",
+        SyncState::RateLimited => "The mail server asked us to slow down. It will retry.",
+        _ => "Sync failed. Saved mail is shown.",
+    }
+}
+
+#[component]
+fn Banner(state: State) -> impl IntoView {
+    move || {
+        let bad: Vec<_> = state.statuses.get().into_iter().filter(|s| s.state != SyncState::Ok).collect();
+        let first = bad.first()?.clone();
+        let expired = bad.iter().any(|s| s.state == SyncState::AuthExpired);
+        let title = match bad.len() {
+            1 => state.account(&first.account_id).map(|a| a.email).unwrap_or_default(),
+            n => format!("{n} accounts are not syncing"),
+        };
+        Some(view! {
+            <div class="banner" role="status">
+                <Icon d=icons::WARNING />
+                <p><strong title=title.clone()>{title.clone()}</strong>{problem(first.state, bad.len() > 1)}</p>
+                {expired.then(|| view! { <button type="button" on:click=move |_| state.sheet.set(Some(Sheet::Accounts))>"Reconnect…"</button> })}
+            </div>
+        })
+    }
+}
+
+#[component]
+pub fn List(state: State) -> impl IntoView {
+    let title = move || {
+        let view = state.view.get();
+        let folder = match view.label.as_str() {
+            "INBOX" => None,
+            "SENT" => Some("Sent".to_string()),
+            "ARCHIVE" => Some("Archive".to_string()),
+            "TRASH" => Some("Trash".to_string()),
+            other => Some(
+                state
+                    .labels
+                    .with(|l| l.iter().find(|x| x.id == other).map_or_else(|| other.to_string(), |x| x.name.clone())),
+            ),
+        };
+        match (view.account, folder) {
+            (None, None) => "All inboxes".into(),
+            (None, Some(f)) => f,
+            (Some(a), None) => state.account(&a).map(|a| a.email).unwrap_or_default(),
+            (Some(a), Some(f)) => format!("{f} · {}", state.short_name(&a)),
+        }
+    };
+    let tab = move |filter: Filter, name: &'static str| {
+        view! {
+            <button type="button" class="tab" aria-pressed=move || (state.filter.get() == filter).to_string() on:click=move |_| state.filter.set(filter)>
+                {name}
+            </button>
+        }
+    };
+    // Filters what is loaded; search across all mail is a later stage.
+    let items = Memo::new(move |_| {
+        let needle = state.query.get().trim().to_lowercase();
+        state.messages.with(|l| {
+            let Some(list) = l else { return Vec::new() };
+            if needle.is_empty() {
+                return entries(list);
+            }
+            let found: Vec<MessageSummary> = list
+                .iter()
+                .filter(|m| format!("{} {} {}", m.from, m.subject, m.snippet).to_lowercase().contains(&needle))
+                .cloned()
+                .collect();
+            entries(&found)
+        })
+    });
+    view! {
+        <section class="list" aria-label="Messages" id="messages" tabindex="-1">
+            <header>
+                <div class="title" data-tauri-drag-region>
+                    <h1>{title}</h1>
+                    <button type="button" class="tool" class:spin=move || state.syncing.get() disabled=move || state.syncing.get() on:click=move |_| state.sync()>
+                        <Icon d=icons::SYNC />
+                        {move || if state.syncing.get() { "Syncing" } else { "Sync" }}
+                    </button>
+                </div>
+                <label class="find">
+                    <Icon d=icons::SEARCH />
+                    <span class="sr">"Filter this list by sender or subject"</span>
+                    <input id="find" type="search" placeholder="Filter this list" autocomplete="off" spellcheck="false" bind:value=state.query />
+                    <kbd aria-hidden="true">"/"</kbd>
+                </label>
+                <div class="filters" role="group" aria-label="Filters">
+                    {tab(Filter::All, "All")}
+                    {tab(Filter::Unread, "Unread")}
+                    {tab(Filter::Starred, "Starred")}
+                </div>
+            </header>
+            <div class="scroll">
+                <Banner state=state />
+                {move || {
+                    let accounts = state.accounts.get();
+                    let messages = state.messages.with(|m| m.as_ref().map(Vec::len));
+                    match (accounts.map(|a| a.len()), messages) {
+                        (Some(0), _) => Some(view! {
+                            <div class="empty">
+                                <strong>"No accounts yet"</strong>
+                                <span>"Connect Gmail or your domain mail to see it here."</span>
+                                <button type="button" class="primary" style:margin-top="10px" on:click=move |_| state.sheet.set(Some(Sheet::Accounts))>"Connect an account"</button>
+                            </div>
+                        }.into_any()),
+                        (None, _) | (_, None) => Some(view! {
+                            <div class="skeleton" role="status" aria-label="Loading messages">
+                                {(0..6).map(|_| view! { <div><i></i><i></i><i></i></div> }).collect_view()}
+                            </div>
+                        }.into_any()),
+                        (_, Some(0)) => Some(view! {
+                            <div class="empty">
+                                <strong>{move || if state.list_error.get() { "Could not load messages." } else if state.filter.get() == Filter::All { "Nothing here." } else { "No messages match." }}</strong>
+                                <span>{move || if state.list_error.get() { "The next sync tries again." } else if state.filter.get() == Filter::All { "New mail appears here after a sync." } else { "Choose All to see everything." }}</span>
+                            </div>
+                        }.into_any()),
+                        _ => None,
+                    }
+                }}
+                {move || (!state.query.get().trim().is_empty() && items.with(Vec::is_empty)).then(|| view! {
+                    <div class="empty"><strong>"No match in this list."</strong><span>"Only loaded mail is searched."</span></div>
+                })}
+                <ul data-testid="messages">
+                    <For
+                        each=move || items.get()
+                        key=|e| e.clone()
+                        children=move |e| match e {
+                            Entry::Day(name) => view! { <li class="day"><h2 class="serif">{name}</h2></li> }.into_any(),
+                            Entry::Message(key) => view! { <li><Row state=state key=key /></li> }.into_any(),
+                        }
+                    />
+                </ul>
+            </div>
+        </section>
+    }
+}

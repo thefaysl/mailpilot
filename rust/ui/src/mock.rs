@@ -188,8 +188,13 @@ fn summary(i: usize, labels: &[String]) -> MessageSummary {
         account_id: account_id(m.0),
         id: format!("{i:x}"),
         from: m.1.into(),
-        to: ACCOUNTS[m.0].0.into(),
-        cc: String::new(),
+        // One message has more people on it, so the reader shows To and Cc.
+        to: if i == 1 {
+            format!("{}, Sam <sam@example.com>", ACCOUNTS[m.0].0)
+        } else {
+            ACCOUNTS[m.0].0.into()
+        },
+        cc: if i == 1 { "Priya N. <priya@example.com>".into() } else { String::new() },
         subject: m.2.into(),
         snippet: m.3.into(),
         date: now() - m.4 * 60_000,

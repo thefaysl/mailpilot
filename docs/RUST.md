@@ -34,7 +34,7 @@ The JSON fixtures in `tests/fixtures/` are shared by both implementations until 
 | R5 Parity and quality | `jury` rounds, owner test on real accounts, cutover | jury fix list done; owner accepts |
 
 ## Status
-R1 to R4 are built on branch `rust-rewrite` (checks in `docs/phases/R1.md` to `R4.md`). The owner test of R4 passed (2026-12-10). Next: R5.
+R1 to R4 are built on branch `rust-rewrite` (checks in `docs/phases/R1.md` to `R4.md`). The owner test of R4 passed (2026-12-10). R5 is in progress (`docs/phases/R5.md`): parity gaps and two critic rounds are done; owner checks and the switch are open.
 
 ## Known differences from Electron
 - Tauri on macOS renders with WebKit, not Chromium. The liquid-glass refraction filter does not work there; blur and

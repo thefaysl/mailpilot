@@ -37,6 +37,17 @@ fn action_error(f: Failure) -> &'static str {
     }
 }
 
+fn save_error(f: Failure) -> &'static str {
+    match f {
+        Failure::NotFound => "This attachment is no longer on the server.",
+        Failure::Offline => "Offline. The attachment was not saved.",
+        Failure::AuthExpired => "Sign-in expired. Connect the account again to save attachments.",
+        Failure::RateLimited => "The mail server asked us to slow down. Try again in a moment.",
+        Failure::SaveFailed => "The file could not be written to your Downloads folder.",
+        _ => "The attachment was not saved.",
+    }
+}
+
 fn size(bytes: u64) -> String {
     match bytes {
         0..1024 => format!("{bytes} B"),
@@ -188,6 +199,7 @@ pub fn Reader(state: State) -> impl IntoView {
                 o.message.date,
                 o.account_email.clone(),
                 o.attachments.clone(),
+                (o.message.to.clone(), o.message.cc.clone(), o.provider.name()),
             )),
             _ => None,
         })
@@ -203,7 +215,7 @@ pub fn Reader(state: State) -> impl IntoView {
                 _ => None,
             }}
             {move || {
-                heading.get().map(|(account, message, subject, from, when, email, files)| {
+                heading.get().map(|(account, message, subject, from, when, email, files, (to, cc, provider))| {
                     let flag = state.flag(&account);
                     let address = from.split_once('<').map(|(_, a)| a.trim_end_matches('>').to_string());
                     view! {
@@ -214,7 +226,9 @@ pub fn Reader(state: State) -> impl IntoView {
                                 <span class=format!("flag {flag}") aria-hidden="true"></span>
                                 <div>
                                     <p class="who"><b>{sender(&from)}</b>" "<span class="to">{address}</span></p>
-                                    <p class="to">"to "<b data-testid="reader-account">{email}</b></p>
+                                    {(!to.is_empty()).then(|| view! { <p class="to people" title=to.clone()>"to "{to.clone()}</p> })}
+                                    {(!cc.is_empty()).then(|| view! { <p class="to people" title=cc.clone()>"cc "{cc.clone()}</p> })}
+                                    <p class="to">"in "<b data-testid="reader-account">{email}</b>{format!(" · {provider}")}</p>
                                 </div>
                                 <time class="num">{format!("{}, {}", day_name(when), clock(when))}</time>
                             </div>
@@ -231,7 +245,8 @@ pub fn Reader(state: State) -> impl IntoView {
                                                     spawn_local(async move {
                                                         match invoke::<SaveAttachmentResult>("save_attachment", args).await {
                                                             Ok(Ok(name)) => state.toast(format!("Saved {name} to Downloads › Harbor Mail")),
-                                                            Ok(Err(_)) | Err(_) => state.toast("The attachment was not saved."),
+                                                            Ok(Err(f)) => state.toast(save_error(f)),
+                                                            Err(_) => state.toast("The attachment was not saved."),
                                                         }
                                                         saving.set(false);
                                                     });

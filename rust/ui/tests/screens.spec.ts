@@ -84,6 +84,7 @@ test('a send without an answer is never repeated without asking', async ({ page 
   const sheet = await write(page)
   await sheet.getByRole('button', { name: 'Send' }).click()
   await expect(sheet.getByRole('alert')).toContainText('could not confirm')
+  await expect(sheet.getByRole('button', { name: 'Check Sent' })).toHaveClass('primary')
   await sheet.getByRole('button', { name: 'Send again' }).click()
   const question = page.getByRole('dialog', { name: 'Send again?' })
   await question.getByRole('button', { name: 'Cancel' }).click()
@@ -152,4 +153,90 @@ test('Tab stays inside an open sheet', async ({ page }) => {
   await expect(sheet.locator(':focus')).toHaveCount(1)
   await page.keyboard.press('Escape')
   await expect(sheet).toHaveCount(0)
+})
+
+test('the reader shows who the message was sent to, not only the account it is in', async ({ page }) => {
+  await start(page)
+  await open(page, 'Project notes for review')
+  const reader = page.getByTestId('reader')
+  await expect(reader).toContainText('to work@example.com, Sam <sam@example.com>')
+  await expect(reader).toContainText('cc Priya N. <priya@example.com>')
+  await expect(reader.getByTestId('reader-account')).toHaveText('work@example.com')
+})
+
+test('Disconnect closes an open message of that account', async ({ page }) => {
+  await start(page)
+  await open(page, 'Project notes for review')
+  await expect(subject(page)).toBeVisible()
+  await page.getByRole('navigation').getByRole('button', { name: 'Accounts', exact: true }).click()
+  // Chrome only: just after a sheet opens over the message frame (its own process), a driven click can go to the
+  // frame. Without the wait the click is lost in most runs; with it, in none.
+  await page.waitForTimeout(800)
+  await page.getByRole('button', { name: 'Disconnect work@example.com' }).click()
+  await page.getByRole('dialog', { name: 'Disconnect work@example.com?' }).getByRole('button', { name: 'Disconnect', exact: true }).click()
+  await expect(subject(page)).toHaveCount(0)
+  await expect(page.getByText('Select a message')).toBeVisible()
+})
+
+test('an expired account can be connected again from its own row', async ({ page }) => {
+  await start(page, '?scenario=problems')
+  await page.getByRole('button', { name: 'Reconnect…' }).click()
+  await expect(page.getByRole('button', { name: 'Reconnect notes@example.com' })).toBeVisible()
+})
+
+test('an empty cache is not called empty while the first sync runs', async ({ page }) => {
+  await page.goto('/?scenario=empty&hold=sync_mail')
+  await expect(page.getByRole('status', { name: 'Loading messages' })).toBeVisible()
+  await expect(page.getByText('Nothing here.')).toHaveCount(0)
+})
+
+test('J keeps the selected row in view', async ({ page }) => {
+  await page.setViewportSize({ width: 1000, height: 560 })
+  await start(page)
+  for (let i = 0; i < 12; i++) await page.keyboard.press('j')
+  await expect(page.getByTestId('messages').locator('[aria-current]')).toBeInViewport({ ratio: 1 })
+})
+
+test('a reply starts with the cursor above the quoted text', async ({ page }) => {
+  await start(page)
+  await open(page, 'Project notes for review')
+  await page.getByTestId('reply-reply').click()
+  const body = page.getByRole('dialog', { name: 'Reply' }).getByRole('textbox', { name: 'Message' })
+  await expect(body).toBeFocused()
+  await expect.poll(() => body.evaluate((e: HTMLTextAreaElement) => [e.selectionStart, e.value.length > 0])).toEqual([0, true])
+})
+
+test('Check Sent leaves the unconfirmed message in Drafts and shows the Sent folder', async ({ page }) => {
+  await start(page, '?send=unknown')
+  const sheet = await write(page)
+  await sheet.getByRole('button', { name: 'Send' }).click()
+  await sheet.getByRole('button', { name: 'Check Sent' }).click()
+  await expect(sheet).toHaveCount(0)
+  await expect(page.getByRole('heading', { level: 1 })).toContainText('Sent')
+  await expect(page.getByRole('button', { name: /^Drafts/ })).toBeVisible()
+})
+
+test('the window itself never scrolls, whatever the list holds', async ({ page }) => {
+  await start(page, '?open=first')
+  expect(await page.evaluate(() => document.scrollingElement!.scrollHeight - innerHeight)).toBe(0)
+})
+
+test('a changed accent moves only the account colour that looks like it', async ({ page }) => {
+  const colours = async () => {
+    const names = page.getByRole('navigation').getByRole('button', { name: /@example\.com/ })
+    await expect(names.first()).toBeVisible()
+    return names.evaluateAll((rows) => rows.map((r) => r.querySelector('.flag')!.className))
+  }
+  await start(page)
+  const before = await colours()
+  await start(page, '?accent=violet')
+  const after = await colours()
+  expect(after.filter((c, i) => c !== before[i])).toHaveLength(1)
+})
+
+test('in the command box an account is marked by a thin stripe', async ({ page }) => {
+  await start(page)
+  await page.keyboard.press('ControlOrMeta+k')
+  const stripe = page.getByRole('option', { name: 'work@example.com' }).locator('.flag')
+  expect((await stripe.boundingBox())!.width).toBeLessThan(6)
 })

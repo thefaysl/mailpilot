@@ -10,13 +10,24 @@ struct Command {
     group: &'static str,
     title: String,
     icon: &'static str,
+    /// An account's colour, shown in place of the icon.
+    flag: &'static str,
     key: &'static str,
     run: Callback<()>,
 }
 
 fn commands(state: State) -> Vec<Command> {
     let mut out = Vec::new();
-    let mut add = |group, title: String, icon, key, run: Callback<()>| out.push(Command { group, title, icon, key, run });
+    let mut add = |group, title: String, icon, key, run: Callback<()>| {
+        out.push(Command {
+            group,
+            title,
+            icon,
+            flag: "",
+            key,
+            run,
+        })
+    };
     let go = move |view: View| Callback::new(move |()| state.show(view.clone()));
     let sheet = move |s: Sheet| Callback::new(move |()| state.sheet.set(Some(s)));
 
@@ -113,6 +124,12 @@ fn commands(state: State) -> Vec<Command> {
             Callback::new(move |()| state.set_accent(id)),
         );
     }
+    // An account is shown by its colour, as everywhere else.
+    for a in state.accounts.get_untracked().unwrap_or_default() {
+        if let Some(command) = out.iter_mut().find(|c| c.title == a.email) {
+            command.flag = state.flag(&a.id);
+        }
+    }
     out
 }
 
@@ -199,7 +216,11 @@ fn Open(state: State) -> impl IntoView {
                                 view! {
                                     {heading}
                                     <li id=format!("command-{i}") role="option" class="command" aria-selected=move || (selected() == Some(i)).to_string() on:click=move |_| run(i)>
-                                        <Icon d=c.icon />
+                                        {if c.flag.is_empty() {
+                                            view! { <Icon d=c.icon /> }.into_any()
+                                        } else {
+                                            view! { <span class=format!("flag {}", c.flag) aria-hidden="true"></span> }.into_any()
+                                        }}
                                         <span>{c.title}</span>
                                         {(!c.key.is_empty()).then(|| view! { <kbd>{c.key}</kbd> })}
                                     </li>

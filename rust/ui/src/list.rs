@@ -96,6 +96,10 @@ fn Row(state: State, key: Key) -> impl IntoView {
                     type="button"
                     class="row"
                     class:unread=m.unread
+                    class:pending={
+                        let key = current.clone();
+                        move || state.acting.get().is_some() && state.selected.get().as_ref() == Some(&key)
+                    }
                     aria-current=move || (state.selected.get().as_ref() == Some(&current)).then_some("true")
                     on:click=move |_| state.open(pick.clone())
                 >
@@ -132,17 +136,31 @@ fn problem(state: SyncState, many: bool) -> &'static str {
 #[component]
 fn Banner(state: State) -> impl IntoView {
     move || {
-        let bad: Vec<_> = state.statuses.get().into_iter().filter(|s| s.state != SyncState::Ok).collect();
+        let bad: Vec<_> = state
+            .statuses
+            .get()
+            .into_iter()
+            .filter(|s| s.state != SyncState::Ok && state.account(&s.account_id).is_some())
+            .collect();
         let first = bad.first()?.clone();
         let expired = bad.iter().any(|s| s.state == SyncState::AuthExpired);
         let title = match bad.len() {
             1 => state.account(&first.account_id).map(|a| a.email).unwrap_or_default(),
             n => format!("{n} accounts are not syncing"),
         };
+        // One line while every account has the same problem, else one line each.
+        let text = if bad.iter().all(|s| s.state == first.state) {
+            problem(first.state, bad.len() > 1).into_any()
+        } else {
+            bad.iter()
+                .map(|s| view! { <span class="each">{format!("{}: {}", state.short_name(&s.account_id), problem(s.state, false))}</span> })
+                .collect_view()
+                .into_any()
+        };
         Some(view! {
             <div class="banner" role="status">
                 <Icon d=icons::WARNING />
-                <p><strong title=title.clone()>{title.clone()}</strong>{problem(first.state, bad.len() > 1)}</p>
+                <p><strong title=title.clone()>{title.clone()}</strong>{text}</p>
                 {expired.then(|| view! { <button type="button" on:click=move |_| state.sheet.set(Some(Sheet::Accounts))>"Reconnect…"</button> })}
             </div>
         })
@@ -221,7 +239,9 @@ pub fn List(state: State) -> impl IntoView {
                 {move || {
                     let accounts = state.accounts.get();
                     let messages = state.messages.with(|m| m.as_ref().map(Vec::len));
-                    match (accounts.map(|a| a.len()), messages) {
+                    // An empty cache while the first sync runs is not an empty mailbox.
+                    let filling = state.syncing.get() && state.filter.get() == Filter::All;
+                    match (accounts.map(|a| a.len()), messages.filter(|n| *n > 0 || !filling)) {
                         (Some(0), _) => Some(view! {
                             <div class="empty">
                                 <strong>"No accounts yet"</strong>

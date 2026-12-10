@@ -2,7 +2,7 @@
 //! the provider confirmed; "not confirmed" is never sent again without asking.
 use crate::dialog::{Dialog, Question};
 use crate::icons::{self, Icon};
-use crate::state::State;
+use crate::state::{State, View};
 use crate::tauri::invoke;
 use harbor_core::api::*;
 use leptos::ev::SubmitEvent;
@@ -386,10 +386,19 @@ fn Sheet(state: State, seed: Seed) -> impl IntoView {
                         }}
                     </span>
                     <button type="button" class="secondary" on:click=move |_| close() disabled=move || sending.get()>"Close"</button>
-                    <button type="submit" class="primary" disabled=move || sending.get() || form.account.get().is_empty() title="Send (⌘Enter)">
+                    // After a send with no answer, looking in Sent comes first and sending again second.
+                    <button type="submit" class=move || if problem.get().is_some_and(|p| p.1) { "secondary" } else { "primary" } disabled=move || sending.get() || form.account.get().is_empty() title="Send (⌘Enter)">
                         <Icon d=icons::SEND />
                         {move || if problem.get().is_some_and(|p| p.1) { "Send again" } else { "Send" }}
                     </button>
+                    {move || problem.get().is_some_and(|p| p.1).then(|| view! {
+                        <button type="button" class="primary" on:click=move |_| {
+                            let account = form.account.get_untracked();
+                            close();
+                            state.show(View { account: (!account.is_empty()).then_some(account), label: "SENT".into() });
+                            state.sync();
+                        }>"Check Sent"</button>
+                    })}
                 </div>
                 <p class="hint">"Plain text. Attachments cannot be added yet. It shows as sent only after the provider confirms."</p>
             </form>

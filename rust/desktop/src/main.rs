@@ -30,9 +30,25 @@ fn is_app_url(url: &tauri::Url) -> bool {
     url.scheme() == "tauri" || url.scheme() == message::SCHEME || (cfg!(debug_assertions) && url.host_str() == Some("localhost") && url.port() == Some(1420))
 }
 
-/// Links that may leave the app for the system browser or mail handler.
-fn is_safe_external(url: &tauri::Url) -> bool {
-    matches!(url.scheme(), "https" | "mailto")
+/// What the window does with an address it is asked to go to.
+#[derive(Debug, PartialEq)]
+enum Route {
+    Load,
+    /// A web or mail link: the system browser or mail handler takes it, the window stays where it is.
+    OpenOutside,
+    Block,
+}
+
+/// Mail cannot move the window by itself: the sanitizer removes scripts, refresh tags and forms, so only a click
+/// reaches `OpenOutside`.
+fn route(url: &tauri::Url) -> Route {
+    if is_app_url(url) {
+        Route::Load
+    } else if matches!(url.scheme(), "https" | "mailto") {
+        Route::OpenOutside
+    } else {
+        Route::Block
+    }
 }
 
 fn open_externally(url: &str) -> Result<(), String> {
@@ -124,13 +140,18 @@ fn main() {
                 .title("Harbor Mail")
                 .inner_size(1280.0, 800.0)
                 .min_inner_size(900.0, 560.0)
-                .on_navigation(is_app_url)
-                .on_new_window(|url, _| {
-                    if is_safe_external(&url) {
-                        let _ = open_externally(url.as_str());
+                // macOS asks this about a `target="_blank"` link too, and a refusal here is the last the app hears of it.
+                .on_navigation(|url| match route(url) {
+                    Route::Load => true,
+                    Route::OpenOutside => {
+                        if open_externally(url.as_str()).is_err() {
+                            eprintln!("a link could not be opened");
+                        }
+                        false
                     }
-                    NewWindowResponse::Deny
-                });
+                    Route::Block => false,
+                })
+                .on_new_window(|_, _| NewWindowResponse::Deny);
             // No separate title bar: the traffic lights sit on the sidebar's top strip, which drags the window. The sidebar
             // is glass; the other panes are solid.
             #[cfg(target_os = "macos")]
@@ -141,6 +162,14 @@ fn main() {
                 .effects(EffectsBuilder::new().effect(Effect::Sidebar).build());
             window.build()?;
             Ok(())
+        })
+        // macOS: closing the window keeps the app (and its sync) running; the Dock icon brings it back. ⌘Q quits.
+        .on_window_event(|window, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                let _ = window.hide();
+            }
         })
         .invoke_handler(tauri::generate_handler![
             commands::app_info,
@@ -162,24 +191,44 @@ fn main() {
             commands::delete_draft,
             commands::reply_draft,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Harbor Mail");
+        .build(tauri::generate_context!())
+        .expect("error while running Harbor Mail")
+        .run(|app, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event
+                && let Some(window) = app.get_webview_window("main")
+            {
+                let _ = window.show();
+                let _ = window.set_focus();
+            }
+        });
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// macOS asks the navigation guard about a `target="_blank"` link first, and a refusal there means the new-window
+    /// handler never runs. So the guard itself must send web and mail links to the system.
     #[test]
-    fn only_the_bundled_app_may_load_and_only_web_and_mail_links_leave_it() {
+    fn a_clicked_web_or_mail_link_goes_to_the_system_and_never_loads_in_the_app() {
+        let url = |s: &str| s.parse::<tauri::Url>().unwrap();
+        assert_eq!(route(&url("tauri://localhost/index.html")), Route::Load);
+        assert_eq!(route(&url("mailpilot-message://localhost/a/b")), Route::Load);
+        for link in ["https://example.com/page", "mailto:a@example.com"] {
+            assert_eq!(route(&url(link)), Route::OpenOutside, "{link}");
+        }
+        for bad in ["http://example.com/", "file:///etc/passwd", "javascript:alert(1)", "data:text/html,x"] {
+            assert_eq!(route(&url(bad)), Route::Block, "{bad}");
+        }
+    }
+
+    #[test]
+    fn only_the_bundled_app_may_load() {
         let url = |s: &str| s.parse::<tauri::Url>().unwrap();
         assert!(is_app_url(&url("tauri://localhost/index.html")));
         for bad in ["https://example.com/", "file:///etc/passwd", "http://localhost:80/", "data:text/html,x"] {
             assert!(!is_app_url(&url(bad)), "{bad}");
-        }
-        assert!(is_safe_external(&url("https://example.com/")) && is_safe_external(&url("mailto:a@example.com")));
-        for bad in ["http://example.com/", "file:///etc/passwd", "javascript:alert(1)", "tauri://localhost/"] {
-            assert!(!is_safe_external(&url(bad)), "{bad}");
         }
     }
 }

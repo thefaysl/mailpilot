@@ -64,7 +64,7 @@ pub fn Sidebar(state: State) -> impl IntoView {
                                         <Item
                                             label=a.email.clone()
                                             flag=state.flag(&a.id)
-                                            count=count
+                                            count=Signal::derive(move || if expired { 0 } else { count.get() })
                                             warn=Signal::derive(move || expired)
                                             active=is(view)
                                             on_pick=move || state.show(target.clone())
@@ -104,15 +104,15 @@ pub fn Sidebar(state: State) -> impl IntoView {
                             view! { <li><Item label=name icon=icon active=is(view) on_pick=move || state.show(target.clone()) /></li> }
                         })
                         .collect_view()}
+        {move || (!state.outbox.with(Vec::is_empty)).then(|| {
+            let count = Signal::derive(move || state.outbox.with(|o| o.len() as i64));
+            let unsent = Signal::derive(move || state.outbox.with(|o| o.iter().any(|i| matches!(i.state, harbor_core::api::OutboxState::Failed | harbor_core::api::OutboxState::Unknown))));
+            view! { <li><Item label="Drafts" icon=icons::DRAFTS count=count warn=unsent active=Signal::derive(move || false) on_pick=move || state.sheet.set(Some(Sheet::Drafts)) /></li> }
+        })}
                 </ul>
             </div>
             <div class="foot">
-                {move || (!state.outbox.with(Vec::is_empty)).then(|| {
-                    let count = Signal::derive(move || state.outbox.with(|o| o.len() as i64));
-                    let unsent = Signal::derive(move || state.outbox.with(|o| o.iter().any(|i| matches!(i.state, harbor_core::api::OutboxState::Failed | harbor_core::api::OutboxState::Unknown))));
-                    view! { <Item label="Drafts" icon=icons::DRAFTS count=count warn=unsent active=Signal::derive(move || false) on_pick=move || state.sheet.set(Some(Sheet::Drafts)) /> }
-                })}
-                <Item label="Search" icon=icons::SEARCH hint="⌘K" active=Signal::derive(move || false) on_pick=move || state.palette.set(true) />
+                <Item label="Commands" icon=icons::SEARCH hint="⌘K" active=Signal::derive(move || false) on_pick=move || state.palette.set(true) />
                 <Item label="Appearance" icon=icons::APPEARANCE active=Signal::derive(move || false) on_pick=move || state.sheet.set(Some(Sheet::Appearance)) />
                 <Item label="Hide or show sidebar" icon=icons::SIDEBAR active=Signal::derive(move || false) on_pick=move || state.collapsed.update(|c| *c = !*c) />
                 <Item label="Accounts" icon=icons::ACCOUNTS active=Signal::derive(move || false) on_pick=move || state.sheet.set(Some(Sheet::Accounts)) />

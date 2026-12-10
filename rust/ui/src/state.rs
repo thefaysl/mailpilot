@@ -205,8 +205,20 @@ impl State {
     pub fn flag(&self, account_id: &str) -> &'static str {
         let at = self.accounts.with(|a| a.as_ref().and_then(|a| a.iter().position(|a| a.id == account_id)));
         let hidden = self.accent.with(|a| too_close(a));
-        let usable: Vec<&str> = FLAGS.into_iter().filter(|f| !hidden.contains(f)).collect();
-        usable[at.unwrap_or(0) % usable.len()]
+        let count = self.accounts.with(|a| a.as_ref().map_or(0, Vec::len));
+        // Every account keeps its own colour. Only one that looks like the accent moves to a spare colour.
+        let at = at.unwrap_or(0) % FLAGS.len();
+        if !hidden.contains(&FLAGS[at]) {
+            return FLAGS[at];
+        }
+        let before = FLAGS[..at].iter().filter(|f| hidden.contains(f)).count();
+        FLAGS
+            .iter()
+            .skip(count)
+            .filter(|f| !hidden.contains(f))
+            .nth(before)
+            .copied()
+            .unwrap_or(FLAGS[at])
     }
 
     /// The part of an address before the @, for compact rows.
@@ -426,7 +438,20 @@ impl State {
         });
         if let Some(key) = next {
             self.open(key);
+            // After the row is marked current.
+            request_animation_frame(reveal_current);
         }
+    }
+}
+
+fn reveal_current() {
+    let row = web_sys::window()
+        .and_then(|w| w.document())
+        .and_then(|d| d.query_selector(".row[aria-current]").ok().flatten());
+    if let Some(row) = row {
+        let options = web_sys::ScrollIntoViewOptions::new();
+        options.set_block(web_sys::ScrollLogicalPosition::Nearest);
+        row.scroll_into_view_with_scroll_into_view_options(&options);
     }
 }
 

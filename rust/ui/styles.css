@@ -39,6 +39,7 @@
 
 * { box-sizing: border-box; }
 html, body { height: 100%; }
+html { overflow: hidden; }
 html.browser { background: var(--bg); }
 body { margin: 0; background: transparent; color: var(--ink); font: 13px/1.4 Inter, -apple-system, system-ui, sans-serif; font-feature-settings: "cv11", "ss01"; -webkit-font-smoothing: antialiased; user-select: none; overflow: hidden; }
 button, input, select { font: inherit; color: inherit; }
@@ -103,20 +104,21 @@ li { list-style: none; }
 .tab { height: 26px; padding: 0 10px; border-radius: 999px; color: var(--ink-2); font-weight: 500; }
 .tab:hover { background: color-mix(in srgb, var(--accent) 16%, transparent); color: var(--ink); }
 .tab[aria-pressed="true"] { background: var(--ink); color: var(--surface); }
-.tab[aria-pressed="true"]:hover { background: var(--ink); color: var(--surface); }
+.tab[aria-pressed="true"]:hover { background: color-mix(in srgb, var(--ink) 70%, var(--accent)); color: var(--surface); }
 
 .banner { display: flex; flex-wrap: wrap; gap: 10px; margin: 10px 12px 2px; padding: 9px 12px; border-radius: 8px; background: color-mix(in srgb, var(--warning) 11%, var(--surface)); }
 .banner > .icon { color: var(--warning); margin-top: 1px; }
 .banner p { flex: 1 1 calc(100% - 28px); min-width: 0; color: var(--ink-2); }
+.banner .each { display: block; }
 .banner strong { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-weight: 600; }
 .banner button { margin: -6px 0 -2px 18px; color: var(--accent); font-weight: 600; padding: 4px 8px; border-radius: 6px; }
 .banner button:hover { background: var(--surface); text-decoration: underline; }
 
-.scroll { flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 12px; }
+.scroll { position: relative; flex: 1; min-height: 0; overflow-y: auto; padding-bottom: 12px; }
 .day { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; gap: 10px; padding: 12px 16px 6px; background: var(--surface); }
 .day h2 { font-size: 14px; font-weight: 600; font-style: italic; }
 .day::after { content: ""; flex: 1; border-top: 1px solid var(--border); translate: 0 -3px; }
-.row { display: grid; grid-template-columns: 46px 3px minmax(0, 1fr); column-gap: 10px; width: calc(100% - 12px); margin: 0 6px; padding: var(--row) 10px; border-radius: 8px; text-align: left; }
+.row { scroll-margin-block: 40px 8px; display: grid; grid-template-columns: 46px 3px minmax(0, 1fr); column-gap: 10px; width: calc(100% - 12px); margin: 0 6px; padding: var(--row) 10px; border-radius: 8px; text-align: left; }
 .row .time { color: var(--ink-3); font-size: 11.5px; padding-top: 1px; text-align: right; }
 .row .flag { height: auto; align-self: stretch; transition: scale 200ms var(--ease); }
 .row .what { min-width: 0; transition: translate 200ms var(--ease); }
@@ -125,7 +127,7 @@ li { list-style: none; }
 .row:hover .flag { scale: 1.6 1; }
 .row[aria-current="true"] { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 .row[aria-current="true"]:hover { background: color-mix(in srgb, var(--accent) 18%, transparent); }
-.nav[aria-current="page"]:hover { background: var(--surface); }
+.nav[aria-current="page"]:hover { background: color-mix(in srgb, var(--accent) 14%, var(--surface)); }
 .line { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .line > span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .from { font-size: 13px; color: var(--ink-2); }
@@ -166,6 +168,7 @@ li { list-style: none; }
 .meta .who b { font-weight: 650; }
 .meta .to, .meta time { color: var(--ink-3); }
 .meta .to b { color: var(--ink-2); font-weight: 500; }
+.meta .people { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .files { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .file { display: flex; align-items: center; gap: 8px; max-width: 300px; height: 32px; padding: 0 10px; border: 1px solid var(--border); border-radius: 8px; transition: border-color 120ms; }
 .file:hover { border-color: var(--accent); }
@@ -230,10 +233,13 @@ li { list-style: none; }
 }
 .sheet.wide { width: min(680px, calc(100vw - 32px)); }
 .actions { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
+.actions .secondary, .actions .primary { display: inline-flex; align-items: center; gap: 6px; }
 .muted { color: var(--ink-3); }
 .compose-form { padding: 4px 20px 16px; }
 .field { display: flex; align-items: center; gap: 10px; min-height: 40px; border-bottom: 1px solid var(--border); }
-.sheet label.field { display: flex; color: inherit; }
+.sheet label.field { display: flex; gap: 10px; color: inherit; }
+.field > .flag { margin-left: -13px; }
+.field select { margin-left: -4px; }
 .field > span:first-child, .field > label { flex: none; width: 56px; color: var(--ink-3); }
 .field input, .sheet .field input, .field select { flex: 1; min-width: 0; height: 36px; border: 0; background: none; padding: 0; user-select: text; }
 .field:focus-within { border-bottom-color: var(--accent); }
@@ -267,6 +273,7 @@ li { list-style: none; }
   -webkit-backdrop-filter: blur(24px) saturate(1.6);
   backdrop-filter: blur(24px) saturate(1.6);
 }
+:root[data-glass="on"] .sheet.wide { background: var(--surface); }
 @media (prefers-reduced-transparency: reduce) {
   .side, .sheet, .palette, .passage { background: var(--surface) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
 }
@@ -300,3 +307,14 @@ li { list-style: none; }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; }
 }
+
+.row.pending .what { opacity: 0.55; }
+.row.pending .flag { animation: waiting 900ms var(--ease) infinite alternate; }
+@keyframes waiting { to { opacity: 0.2; } }
+.command .flag { flex: none; width: 3px; height: 16px; margin: 0 6.5px; }
+@media (max-height: 640px) {
+  .banner { gap: 6px; margin-top: 6px; padding: 6px 10px; }
+  .banner button { margin-block: -6px -4px; }
+}
+:root.dark .nav[aria-current="page"] { background: #2d424b; }
+:root.dark .nav[aria-current="page"]:hover { background: color-mix(in srgb, var(--accent) 22%, #2d424b); }

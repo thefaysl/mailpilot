@@ -52,10 +52,14 @@ fn ask_disconnect(state: State, account: AccountSummary) {
     let id = account.id.clone();
     let then = Callback::new(move |()| {
         let args = Id { account_id: id.clone() };
+        let id = id.clone();
         spawn_local(async move {
             match invoke::<()>("disconnect_account", args).await {
                 Ok(()) => state.toast("Account disconnected"),
                 Err(e) => state.toast(e),
+            }
+            if state.selected.get_untracked().is_some_and(|k| k.0 == id) {
+                state.close();
             }
             state.show(View::inbox());
             state.load_accounts();
@@ -93,7 +97,7 @@ pub fn Accounts(state: State) -> impl IntoView {
             Err(e) => problem.set(Some(e)),
         }
     };
-    let gmail = move |_| {
+    let gmail = move || {
         problem.set(Some("Finish the sign-in in your browser.".into()));
         spawn_local(async move { connected(invoke("connect_gmail", ()).await) });
     };
@@ -119,6 +123,7 @@ pub fn Accounts(state: State) -> impl IntoView {
                         {accounts.into_iter().map(|a| {
                             let flag = state.flag(&a.id);
                             let expired = a.status == AccountStatus::AuthExpired;
+                            let again = a.clone();
                             view! {
                                 <li>
                                     <span class=format!("flag {flag}") aria-hidden="true"></span>
@@ -126,6 +131,15 @@ pub fn Accounts(state: State) -> impl IntoView {
                                         {a.email.clone()}
                                         <small class:warn=expired>{a.provider.name()}{expired.then_some(" · Sign-in expired: connect it again")}</small>
                                     </div>
+                                    {expired.then(|| view! {
+                                        <button type="button" class="primary" aria-label=format!("Reconnect {}", again.email) on:click=move |_| match again.provider {
+                                            ProviderType::Gmail => gmail(),
+                                            ProviderType::OpenInbox => {
+                                                email.set(again.email.clone());
+                                                form.set(true);
+                                            }
+                                        }>"Reconnect"</button>
+                                    })}
                                     <button type="button" class="secondary" aria-label=format!("Disconnect {}", a.email) on:click=move |_| ask_disconnect(state, a.clone())>"Disconnect"</button>
                                 </li>
                             }
@@ -134,7 +148,7 @@ pub fn Accounts(state: State) -> impl IntoView {
                 })
             }}
             <div style:display="flex" style:gap="8px" style:flex-wrap="wrap">
-                <button type="button" class="primary" on:click=gmail>"Connect Gmail"</button>
+                <button type="button" class="primary" on:click=move |_| gmail()>"Connect Gmail"</button>
                 <button type="button" class="secondary" on:click=move |_| form.update(|f| *f = !*f)>"Add OpenInbox account"</button>
             </div>
             {move || form.get().then(|| view! {
@@ -143,6 +157,7 @@ pub fn Accounts(state: State) -> impl IntoView {
                     <label>"Email"<input type="email" bind:value=email required autofocus /></label>
                     <label>"Password"<input type="password" bind:value=password required /></label>
                     <label>"2FA code, if asked"<input inputmode="numeric" autocomplete="one-time-code" bind:value=code /></label>
+                    <small class="muted">"The password is used once to sign in. Only the session is kept, in your Keychain."</small>
                     <button type="submit" class="primary" disabled=move || busy.get()>{move || if busy.get() { "Signing in…" } else { "Sign in" }}</button>
                 </form>
             })}

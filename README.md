@@ -21,3 +21,6 @@ pnpm install && pnpm lint && pnpm test:rust-ui
 cd rust/desktop && cargo tauri build
 ```
 A build needs `MAILPILOT_GOOGLE_CLIENT_ID` and `MAILPILOT_GOOGLE_CLIENT_SECRET` in `.env.local` for Gmail sign-in.
+
+## Licence
+MIT: see `LICENSE`. Third-party software and fonts keep their own licences (`brand/fonts/OFL-Inter.txt`; the list of packages is in the release files).

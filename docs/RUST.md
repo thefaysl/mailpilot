@@ -12,7 +12,7 @@ Decided by the owner on 2026-12-10: rewrite the whole app in Rust, with a better
 | GitHub | R1 to R5 (PR 10) and P6 (PR 11) are merged into `main`, after P4b (PR 9), on 2026-12-11. |
 | Review | No Codex (owner, 2026-11-16). Command-level checks in `docs/phases/RN.md`. |
 
-The Rust app is the daily app since 2026-12-10; the Electron app stays as a fallback. Rules in `CLAUDE.md` (security, provider is
+The Rust app is the daily app since 2026-12-10; the Electron app was removed from the repository on 2026-12-11 (a built copy stays on the owner's Mac). Rules in `CLAUDE.md` (security, provider is
 the source of truth, no "sent" before the provider confirms) apply unchanged.
 
 ## Layout

@@ -1,4 +1,4 @@
-//! The XSS corpus of the Electron app (tests/unit/sanitize.test.ts), plus the message view.
+//! The XSS corpus (carried over from the old Electron app), plus the message view.
 use harbor_desktop::message;
 use harbor_desktop::sanitize::{html_to_text, sanitize_email_html};
 

@@ -12,16 +12,15 @@ and syncing directly with the mail providers** (no MailPilot server, no device-t
 Consequences:
 - Google stays in "Testing" mode with ≤100 test users → no CASA assessment. Revisit only if distributing.
 - Ad-hoc signing is enough. Developer ID signing/notarization only if distributing (P7).
-- **Portable core.** Provider adapters, sync logic and domain types live in `src/core/` and must not import
-  `electron`, `node:*` or browser DOM APIs (HTTP via injected `fetch`). This keeps them reusable in a future
-  React Native app. Enforced by lint (P1 onward). IMAP needs raw TCP, so on mobile it will need a native socket
+- **Portable core.** Provider adapters, sync logic and domain types live in `rust/core/` and must not use
+  Tauri, the file system or SQLite (HTTP is injected). This keeps them reusable in a future mobile app. IMAP needs raw TCP, so on mobile it will need a native socket
   module — accepted, decided later.
 
 ## Rust rewrite (decided 2026-12-10)
 
 The owner decided to rewrite the app in Rust (Tauri + Leptos) with a new UI. The stages and decisions are in
 `docs/RUST.md`. The remaining Electron stages (P6, P7) move into the Rust plan. The Rust app is the daily app since
-2026-12-10; the Electron app stays as a fallback.
+2026-12-10; the Electron app was removed from the repository on 2026-12-11.
 
 ## Rules for every phase
 

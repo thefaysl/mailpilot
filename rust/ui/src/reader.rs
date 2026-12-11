@@ -4,6 +4,7 @@ use crate::state::{State, View};
 use crate::tauri::invoke;
 use harbor_core::api::Action;
 use harbor_core::api::*;
+use harbor_core::compose::mailbox;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde::Serialize;
@@ -227,7 +228,7 @@ fn Overview(state: State) -> impl IntoView {
             {move || if none() {
                 view! {
                     <strong class="serif welcome">"Welcome to Harbor Mail"</strong>
-                    <span>"Connect Gmail or your domain mail. Your mail stays with your provider, and your sign-in stays in the Keychain."</span>
+                    <span>{move || if state.gmail.get() { "Connect your OpenInbox account, or Gmail." } else { "Connect your OpenInbox account." }}" Your mail stays with your provider, and your sign-in stays in the Keychain."</span>
                     <button type="button" class="primary" style:margin-top="10px" on:click=move |_| state.sheet.set(Some(crate::state::Sheet::Accounts))>"Connect an account"</button>
                 }.into_any()
             } else if empty() {
@@ -305,7 +306,7 @@ pub fn Reader(state: State) -> impl IntoView {
             {move || {
                 heading.get().map(|(account, message, subject, from, when, email, files, (to, cc, provider))| {
                     let flag = state.flag(&account);
-                    let address = from.split_once('<').map(|(_, a)| a.trim_end_matches('>').to_string());
+                    let address = Some(mailbox(&from).1).filter(|real| *real != sender(&from));
                     view! {
                         <header class="head">
                             {move || state.action_error.get().map(|f| view! { <p class="error" role="alert">{action_error(f)}</p> })}

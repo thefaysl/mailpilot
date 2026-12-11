@@ -22,6 +22,11 @@ fn message_ref(account_id: &str, message_id: &str) -> Answer<()> {
 }
 
 #[tauri::command]
+pub fn gmail_available(state: State<'_, App>) -> bool {
+    state.accounts.gmail_available()
+}
+
+#[tauri::command]
 pub fn list_accounts(state: State<'_, App>) -> Answer<Vec<AccountSummary>> {
     state.accounts.list().map_err(unavailable)
 }

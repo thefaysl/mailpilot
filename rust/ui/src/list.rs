@@ -3,6 +3,7 @@ use crate::icons::{self, Icon};
 use crate::sidebar::FOLDERS;
 use crate::state::{Filter, Key, Sheet, State};
 use harbor_core::api::{Failure, MessageSummary, SyncState};
+use harbor_core::compose::mailbox;
 use leptos::prelude::*;
 
 const MONTHS: [&str; 12] = [
@@ -47,13 +48,13 @@ pub fn day_name(ms: i64) -> String {
     }
 }
 
-/// `Name <a@b.c>` → `Name`.
+/// The name to show for a From header. A name that holds an address is not shown: it would pass as the sender.
 pub fn sender(from: &str) -> String {
-    let name = from.split('<').next().unwrap_or("").trim().trim_matches('"');
-    if name.is_empty() {
-        from.trim().trim_matches(['<', '>']).to_string()
+    let (name, address) = mailbox(from);
+    if name.is_empty() || (name.contains(['@', '<']) && name != address) {
+        address
     } else {
-        name.to_string()
+        name
     }
 }
 
@@ -64,7 +65,8 @@ pub fn matches(m: &MessageSummary, needle: &str) -> bool {
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum Entry {
-    Day(String),
+    /// The heading and the first message under it: a name alone could come twice, and rows are told apart by key.
+    Day(String, Key),
     Message(Key),
 }
 
@@ -75,7 +77,7 @@ fn entries(list: &[MessageSummary]) -> Vec<Entry> {
         let name = day_name(m.date);
         if name != day {
             day.clone_from(&name);
-            out.push(Entry::Day(name));
+            out.push(Entry::Day(name, (m.account_id.clone(), m.id.clone())));
         }
         out.push(Entry::Message((m.account_id.clone(), m.id.clone())));
     }
@@ -351,7 +353,7 @@ pub fn List(state: State) -> impl IntoView {
                         each=move || items.get()
                         key=|e| e.clone()
                         children=move |e| match e {
-                            Entry::Day(name) => view! { <li class="day"><h2 class="serif">{name}</h2></li> }.into_any(),
+                            Entry::Day(name, _) => view! { <li class="day"><h2 class="serif">{name}</h2></li> }.into_any(),
                             Entry::Message(key) => view! { <li><Row state=state key=key /></li> }.into_any(),
                         }
                     />

@@ -173,8 +173,8 @@ pub fn Accounts(state: State) -> impl IntoView {
                 })
             }}
             <div style:display="flex" style:gap="8px" style:flex-wrap="wrap">
-                <button type="button" class=move || if state.accounts.with(|a| a.iter().flatten().any(|a| a.status == AccountStatus::AuthExpired)) { "secondary" } else { "primary" } on:click=move |_| gmail()>"Connect Gmail"</button>
-                <button type="button" class="secondary" on:click=move |_| form.set(true)>"Add OpenInbox account"</button>
+                <button type="button" class=move || if state.accounts.with(|a| a.iter().flatten().any(|a| a.status == AccountStatus::AuthExpired)) { "secondary" } else { "primary" } on:click=move |_| form.set(true)>"Add OpenInbox account"</button>
+                {move || state.gmail.get().then(|| view! { <button type="button" class="secondary" on:click=move |_| gmail()>"Connect Gmail"</button> })}
             </div>
             {move || state.accounts.with(|a| a.as_ref().is_some_and(|a| !a.is_empty())).then(|| view! {
                 <div class="upkeep">

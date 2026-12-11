@@ -6,7 +6,7 @@ use crate::mail::Mail;
 use crate::sanitize::html_to_text;
 use crate::store;
 use harbor_core::api::{AccountSummary, DraftInput, OutboxItem, OutboxState, ReplyMode, SendOutcome, SendRefusal};
-use harbor_core::compose::{OutgoingMessage, SendError, parse_addresses};
+use harbor_core::compose::{OutgoingMessage, SendError, display_address, mailbox, parse_addresses};
 use harbor_core::http::Http;
 use rusqlite::{Row, named_params, params};
 use std::collections::HashMap;
@@ -16,6 +16,11 @@ use tokio::sync::Mutex as AsyncMutex;
 
 const SENT_KEPT_DAYS: i64 = 30;
 const QUOTE_LIMIT: usize = 200_000;
+/// What a draft may hold when it is saved (the commands check the same): a reply must start within it.
+const SUBJECT_LIMIT: usize = 998;
+const RECIPIENTS_LIMIT: usize = 10_000;
+/// Kept in `error` while a message that may already have gone out is queued or sent again.
+const MAYBE_SENT: &str = "maybe_sent";
 const NOW: &str = "strftime('%Y-%m-%dT%H:%M:%fZ', 'now')";
 
 /// What the outbox needs from the mail service.
@@ -79,10 +84,15 @@ fn item(r: &Row) -> rusqlite::Result<OutboxItem> {
     })
 }
 
-/// `Name <a@b.c>` → `a@b.c`.
-fn address_of(header: &str) -> &str {
-    let trimmed = header.trim();
-    trimmed.strip_suffix('>').and_then(|h| h.rsplit_once('<')).map_or(trimmed, |(_, a)| a.trim())
+fn fit(mut text: String, max: usize) -> String {
+    if text.len() > max {
+        let mut at = max;
+        while !text.is_char_boundary(at) {
+            at -= 1;
+        }
+        text.truncate(at);
+    }
+    text
 }
 
 /// "16 Nov 2026, 14:05" in this Mac's time zone: reads the same everywhere (the recipient's locale is unknown).
@@ -126,8 +136,12 @@ impl<D: Deliver> Outbox<D> {
             &format!("UPDATE outbox SET state = 'unknown', error = 'interrupted', updated_at = {NOW} WHERE state = 'sending'"),
             [],
         )?;
+        // One that waited for a second try may have gone out the first time.
         db.execute(
-            &format!("UPDATE outbox SET state = 'failed', error = 'interrupted', updated_at = {NOW} WHERE state = 'queued'"),
+            &format!(
+                "UPDATE outbox SET state = CASE WHEN error = '{MAYBE_SENT}' THEN 'unknown' ELSE 'failed' END, error = 'interrupted',
+                 updated_at = {NOW} WHERE state = 'queued'"
+            ),
             [],
         )?;
         db.execute(
@@ -208,12 +222,17 @@ impl<D: Deliver> Outbox<D> {
             reply_to: draft.reply_to,
         };
 
+        // An earlier try may have been delivered: no later failure can take that back.
+        let uncertain = draft.state == OutboxState::Unknown;
         // Claim it in one statement: a second Send on the same message (a double click) changes no row.
         let claimed = self
             .db
             .lock()
             .execute(
-                &format!("UPDATE outbox SET state = 'queued', error = NULL, updated_at = {NOW} WHERE id = ? AND state IN ('draft', 'failed', 'unknown')"),
+                &format!(
+                    "UPDATE outbox SET state = 'queued', error = CASE WHEN state = 'unknown' THEN '{MAYBE_SENT}' END, updated_at = {NOW}
+                     WHERE id = ? AND state IN ('draft', 'failed', 'unknown')"
+                ),
                 [id],
             )
             .map_err(|_| SendRefusal::NotFound)?;
@@ -230,14 +249,28 @@ impl<D: Deliver> Outbox<D> {
         let _turn = turn.lock().await;
         // On disk before the request leaves: a crash from here on reads as "unknown". If it cannot be written, the
         // message is not sent.
-        if !self.set(id, OutboxState::Sending, None, None) {
+        if !self.set(id, OutboxState::Sending, uncertain.then_some(MAYBE_SENT), None) {
             return Err(SendRefusal::NotFound);
         }
         match self.mail.deliver(&account.id, &message).await {
             Ok(provider_id) if !provider_id.is_empty() => self.set(id, OutboxState::Sent, None, Some(&provider_id)),
             Ok(_) => self.set(id, OutboxState::Unknown, Some("bad_response"), None),
-            Err(e) => self.set(id, if e.maybe_sent { OutboxState::Unknown } else { OutboxState::Failed }, Some(&e.code), None),
+            Err(e) => self.set(
+                id,
+                if e.maybe_sent || uncertain {
+                    OutboxState::Unknown
+                } else {
+                    OutboxState::Failed
+                },
+                Some(&e.code),
+                None,
+            ),
         };
+        // Confirmed: the provider holds the message now, so its words do not stay on this Mac.
+        let _ = self.db.lock().execute(
+            "UPDATE outbox SET to_text = '', cc_text = '', bcc_text = '', subject = '', body = '' WHERE id = ? AND state = 'sent'",
+            [id],
+        );
         self.get(id).ok_or(SendRefusal::NotFound)
     }
 
@@ -269,33 +302,34 @@ impl<D: Deliver> Outbox<D> {
             ..DraftInput::default()
         };
         if mode == ReplyMode::Forward {
-            draft.subject = prefix("Fwd", &["fwd:", "fw:"]);
+            draft.subject = fit(prefix("Fwd", &["fwd:", "fw:"]), SUBJECT_LIMIT);
             draft.body = format!(
                 "\n\n---------- Forwarded message ----------\nFrom: {}\nDate: {date}\nSubject: {}\nTo: {}\n\n{original}",
                 s.from, s.subject, s.to
             );
             return Some(draft);
         }
-        let mine = |h: &str| address_of(h).eq_ignore_ascii_case(&account.email);
+        // The sender's name is the sender's text: only the real address decides where the answer goes.
+        let (name, address) = mailbox(&s.from);
         // Answering your own sent message goes to the people you wrote to.
-        draft.to = if mine(&s.from) { s.to.clone() } else { s.from.clone() };
+        draft.to = if address.eq_ignore_ascii_case(&account.email) {
+            s.to.clone()
+        } else {
+            display_address(&name, &address)
+        };
         if mode == ReplyMode::ReplyAll {
             let others = parse_addresses(&format!("{}, {}", s.to, s.cc)).unwrap_or_default();
             draft.cc = others
                 .iter()
-                .filter(|a| !a.address.eq_ignore_ascii_case(&account.email) && !a.address.eq_ignore_ascii_case(address_of(&draft.to)))
-                .map(|a| {
-                    if a.name.is_empty() {
-                        a.address.clone()
-                    } else {
-                        format!("{} <{}>", a.name, a.address)
-                    }
-                })
+                .filter(|a| !a.address.eq_ignore_ascii_case(&account.email) && !a.address.eq_ignore_ascii_case(&mailbox(&draft.to).1))
+                .map(|a| display_address(&a.name, &a.address))
                 .collect::<Vec<_>>()
                 .join(", ");
         }
         let quoted: Vec<String> = original.split('\n').map(|l| format!("> {l}")).collect();
-        draft.subject = prefix("Re", &["re:"]);
+        draft.subject = fit(prefix("Re", &["re:"]), SUBJECT_LIMIT);
+        draft.to = fit(draft.to, RECIPIENTS_LIMIT);
+        draft.cc = fit(draft.cc, RECIPIENTS_LIMIT);
         draft.body = format!("\n\nOn {date}, {} wrote:\n{}", s.from, quoted.join("\n"));
         draft.reply_to = Some(message_id.into());
         Some(draft)

@@ -32,6 +32,8 @@ pub struct State {
     pub threads: BTreeMap<u64, Thread>,
     pub page_size: usize,
     pub drop_summary_field: Option<&'static str>,
+    /// Every list page is empty and names a next one.
+    pub endless_pages: bool,
     /// An older server without `/search`.
     pub no_search: bool,
     pub omit_counter: Option<u64>,
@@ -67,6 +69,7 @@ impl FakeOpenInbox {
             page_size: 2,
             drop_summary_field: None,
             no_search: false,
+            endless_pages: false,
             omit_counter: None,
             next_id: 200_000,
             sessions: HashMap::new(),
@@ -269,6 +272,11 @@ impl State {
                     .map(|id| (id.to_string(), json!(self.counters.get(&id).copied().unwrap_or(0))))
                     .collect();
                 ok(json!({ "states": states }))
+            }
+            (Method::Get, ["threads"]) if self.endless_pages => {
+                // The test stops here, not in an endless loop.
+                assert!(self.requests.len() < 200, "the client kept asking");
+                ok(json!({ "threads": [], "nextCursor": "again" }))
             }
             (Method::Get, ["threads"]) => {
                 let view = q("view").unwrap_or("");

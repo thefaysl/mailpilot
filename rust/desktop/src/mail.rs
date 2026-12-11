@@ -1,9 +1,9 @@
 //! Mail for every connected account through the provider contract: sync, open (body fetched and sanitized on first
 //! open), actions, send and attachments. Nothing provider-specific beyond choosing the session and its auth handling.
 use crate::accounts::Accounts;
+use crate::attachments;
 use crate::db::Db;
 use crate::message;
-use crate::sanitize::{html_to_text, sanitize_email_html};
 use crate::store::{self, Cached, SqliteStore};
 use futures_util::future::{join, join_all};
 use harbor_core::api::{
@@ -14,9 +14,11 @@ use harbor_core::compose::{OutgoingMessage, SendError};
 use harbor_core::gmail::{GmailClient, GmailSession, TokenSource};
 use harbor_core::http::Http;
 use harbor_core::openinbox::OpenInboxSession;
+use harbor_core::provider::AttachmentInfo;
 use harbor_core::provider::{AttachmentData, Body, Found, MailSession, ProviderError, SyncResult, SyncStore};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 use tokio::sync::Mutex as AsyncMutex;
 
 pub struct AccountToken<H> {
@@ -103,6 +105,8 @@ pub fn failure(e: ProviderError) -> Failure {
 }
 
 const SEARCH_PER_ACCOUNT: usize = 50;
+/// The most attachments of one message that are listed: more would freeze the window.
+const FILE_LIMIT: usize = 100;
 
 type Queue = Mutex<HashMap<String, Arc<AsyncMutex<()>>>>;
 
@@ -117,6 +121,8 @@ pub struct Mail<H> {
     db: Db,
     pub accounts: Arc<Accounts<H>>,
     http: H,
+    /// The longest one account's sync may take, so a server that stalls cannot hold up the others.
+    pub sync_deadline: Duration,
     /// One sync per account at a time.
     syncing: Queue,
     /// One action per message at a time, so answers (and cache writes) arrive in order.
@@ -129,6 +135,7 @@ impl<H: Http> Mail<H> {
             db,
             accounts,
             http,
+            sync_deadline: Duration::from_secs(300),
             syncing: Queue::default(),
             acting: Queue::default(),
         }
@@ -211,9 +218,11 @@ impl<H: Http> Mail<H> {
     pub async fn sync_one(&self, account: &str) -> SyncStatus {
         let lock = lock_for(&self.syncing, account);
         let _turn = lock.lock().await;
-        let state = match self.try_sync(account).await {
-            Ok(()) => SyncState::Ok,
-            Err(e) => sync_state(e),
+        // Dropped at the deadline, a sync leaves the cache and its cursor as they were.
+        let state = match tokio::time::timeout(self.sync_deadline, self.try_sync(account)).await {
+            Ok(Ok(())) => SyncState::Ok,
+            Ok(Err(e)) => sync_state(e),
+            Err(_) => SyncState::Error,
         };
         SyncStatus {
             account_id: account.into(),
@@ -274,11 +283,17 @@ impl<H: Http> Mail<H> {
         let unlisted = cached.attachment_count.unwrap_or(0) > 0 && cached.attachments.is_empty();
         if !has_body || unlisted {
             match self.fetch_body(account, message).await {
-                Ok(body) => {
-                    let html = body.html.map(|h| sanitize_email_html(&h).html);
-                    // A message with HTML only keeps its readable text too, so a search finds it.
-                    let text = body.text.or_else(|| Some(html.as_deref().map(html_to_text).unwrap_or_default()));
-                    store::save_body(&mut self.db.lock(), account, message, html.as_deref(), text.as_deref(), &body.attachments).map_err(|_| Failure::Error)?;
+                Ok(mut body) => {
+                    let (html, text) = message::cached_body(&mut body);
+                    body.attachments.truncate(FILE_LIMIT);
+                    {
+                        let mut db = self.db.lock();
+                        store::save_body(&mut db, account, message, html.as_deref(), text.as_deref(), &body.attachments).map_err(|_| Failure::Error)?;
+                        if let Some(from) = body.sender {
+                            store::set_sender(&db, account, message, &from).map_err(|_| Failure::Error)?;
+                            cached.summary.from = from;
+                        }
+                    }
                     (cached.body_html, cached.body_text, cached.attachments) = (html, text, body.attachments);
                 }
                 Err(_) if has_body => {} // show what is saved
@@ -292,7 +307,16 @@ impl<H: Http> Mail<H> {
             provider: summary.provider,
             message: cached.summary,
             labels: cached.labels,
-            attachments: cached.attachments,
+            attachments: cached
+                .attachments
+                .into_iter()
+                .take(FILE_LIMIT)
+                // The sender's names, without characters that turn their reading order around.
+                .map(|a| AttachmentInfo {
+                    filename: attachments::visible_name(&a.filename),
+                    ..a
+                })
+                .collect(),
         })
     }
 

@@ -51,7 +51,8 @@ fn migrate(db: &mut Connection, migrations: &[&str]) -> Result<(), String> {
 
 pub fn open(file: &Path) -> Result<Connection, String> {
     let mut db = Connection::open(file).map_err(|e| e.to_string())?;
-    db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")
+    // secure_delete: removed mail is overwritten, not left readable in free pages.
+    db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; PRAGMA secure_delete = ON;")
         .map_err(|e| e.to_string())?;
     migrate(&mut db, MIGRATIONS)?;
     // Search matches are kept for one run only, so they cannot pile up.
@@ -104,6 +105,15 @@ mod tests {
             .query_row("SELECT group_concat(provider_message_id) FROM email_messages", [], |r| r.get(0))
             .unwrap();
         assert_eq!(left, "synced");
+        drop(db);
+        let _ = std::fs::remove_file(&file);
+    }
+
+    #[test]
+    fn deleted_mail_does_not_stay_readable_in_the_file() {
+        let file = std::env::temp_dir().join(format!("harbor-db-{}.db", uuid::Uuid::new_v4()));
+        let db = open(&file).unwrap();
+        assert_eq!(db.pragma_query_value::<i64, _>(None, "secure_delete", |r| r.get(0)).unwrap(), 1);
         drop(db);
         let _ = std::fs::remove_file(&file);
     }

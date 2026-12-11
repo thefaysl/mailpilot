@@ -74,3 +74,20 @@ async fn an_unreachable_server_is_a_network_error() {
     };
     assert!(Client::new().unwrap().send(request).await.is_err());
 }
+
+#[tokio::test]
+async fn an_answer_over_the_size_limit_is_dropped() {
+    let (url, _requests) = server(format!(
+        "HTTP/1.1 200 OK\r\ncontent-length: 5000\r\nconnection: close\r\n\r\n{}",
+        "x".repeat(5000)
+    ));
+    let request = || Request {
+        method: Method::Get,
+        url: url.clone(),
+        headers: vec![],
+        body: None,
+    };
+    let client = Client::new().unwrap();
+    assert!(client.clone().with_limit(4999).send(request()).await.is_err());
+    assert_eq!(client.with_limit(5000).send(request()).await.unwrap().body.len(), 5000);
+}

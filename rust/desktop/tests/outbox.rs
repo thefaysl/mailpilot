@@ -224,3 +224,98 @@ async fn reply_and_forward_are_filled_from_the_cached_message() {
     assert_eq!((forward.to.as_str(), forward.subject.as_str(), forward.reply_to), ("", "Fwd: Plans", None));
     assert!(outbox.reply(ACCOUNT, "ffff", ReplyMode::Reply).await.is_none());
 }
+
+/// A cached message with these headers, and the reply the app starts for it.
+async fn reply_to(from: &str, to: &str, mode: ReplyMode) -> DraftInput {
+    let (db, _provider, outbox) = setup();
+    db.lock()
+        .execute(
+            "INSERT INTO email_messages (account_id, provider_message_id, provider_thread_id, from_header, to_header, cc_header, subject, snippet, received_at, unread, starred)
+             VALUES (?, 'abc1', 'abc1', ?, ?, '', 'Plans', '', 1795000000000, 0, 0)",
+            [ACCOUNT, from, to],
+        )
+        .unwrap();
+    outbox.reply(ACCOUNT, "abc1", mode).await.unwrap()
+}
+
+fn recipients(field: &str) -> Vec<String> {
+    harbor_core::compose::parse_addresses(field)
+        .expect(field)
+        .into_iter()
+        .map(|a| a.address)
+        .collect()
+}
+
+#[tokio::test]
+async fn a_reply_goes_to_the_senders_own_address_whatever_the_name_holds() {
+    for from in [
+        "other@evil.example, Support <s@real.example>",
+        r#""x\" <other@evil.example>, y" <s@real.example>"#,
+        r#""Boss <boss@company.example>" <s@real.example>"#,
+    ] {
+        let draft = reply_to(from, "owner@example.com", ReplyMode::Reply).await;
+        assert_eq!(recipients(&draft.to), ["s@real.example"], "{from} -> {}", draft.to);
+    }
+}
+
+#[tokio::test]
+async fn reply_all_keeps_a_name_with_a_comma_as_one_person() {
+    let draft = reply_to(
+        "Ann <ann@example.com>",
+        r#"owner@example.com, "Smith, John" <john@example.com>"#,
+        ReplyMode::ReplyAll,
+    )
+    .await;
+    assert_eq!(recipients(&draft.cc), ["john@example.com"], "{}", draft.cc);
+}
+
+#[tokio::test]
+async fn a_failed_second_try_does_not_say_that_nothing_was_sent() {
+    let (_db, provider, outbox) = setup();
+    provider
+        .answers
+        .lock()
+        .unwrap()
+        .extend([Err(SendError::unconfirmed("network")), Err(SendError::refused("network"))]);
+    let saved = outbox.save(&draft("a@example.com")).unwrap();
+    assert_eq!(outbox.send(&saved.id).await.unwrap().state, OutboxState::Unknown);
+    // The first try may have been delivered, whatever happens to the second.
+    assert_eq!(outbox.send(&saved.id).await.unwrap().state, OutboxState::Unknown);
+}
+
+#[tokio::test]
+async fn a_second_try_that_was_still_waiting_when_the_app_quit_stays_unconfirmed() {
+    let (db, _provider, outbox) = setup();
+    let saved = outbox.save(&draft("a@example.com")).unwrap();
+    db.lock()
+        .execute("UPDATE outbox SET state = 'queued', error = 'maybe_sent' WHERE id = ?", [&saved.id])
+        .unwrap();
+    outbox.recover().unwrap();
+    assert_eq!(outbox.get(&saved.id).unwrap().state, OutboxState::Unknown);
+}
+
+#[tokio::test]
+async fn a_reply_to_a_very_long_subject_can_still_be_saved() {
+    let (db, _provider, outbox) = setup();
+    db.lock()
+        .execute(
+            "INSERT INTO email_messages (account_id, provider_message_id, provider_thread_id, from_header, to_header, cc_header, subject, snippet, received_at, unread, starred)
+             VALUES (?, 'abc1', 'abc1', 'a@example.com', '', '', ?, '', 1, 0, 0)",
+            [ACCOUNT, &"é".repeat(2000)],
+        )
+        .unwrap();
+    let draft = outbox.reply(ACCOUNT, "abc1", ReplyMode::Reply).await.unwrap();
+    assert!(draft.subject.len() <= 998 && draft.subject.starts_with("Re: é"), "{}", draft.subject.len());
+}
+
+#[tokio::test]
+async fn a_confirmed_message_leaves_no_copy_on_this_mac() {
+    let (db, _provider, outbox) = setup();
+    let saved = outbox.save(&draft("a@example.com")).unwrap();
+    assert_eq!(outbox.send(&saved.id).await.unwrap().state, OutboxState::Sent);
+    let left: String = db
+        .lock()
+        .query_row("SELECT to_text || cc_text || bcc_text || subject || body FROM outbox", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(left, "", "the provider keeps it in Sent");
+}

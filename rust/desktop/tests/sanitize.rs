@@ -301,3 +301,20 @@ fn mail_without_a_design_follows_the_dark_theme_a_senders_design_stays_on_white(
     // A fixed-width table must fit a narrow reader.
     assert!(message::document(Some("<table width=\"640\"></table>"), None).contains("table{max-width:100%!important"));
 }
+
+/// Mail built to stall the parser: deeply nested, also behind comments that would fool a count of the tags.
+#[test]
+fn mail_built_to_stall_the_cleaner_is_shown_as_words_in_time() {
+    let deep = "<div><!--</div>-->".repeat(100_000) + "end";
+    let started = std::time::Instant::now();
+    let html = sanitize_email_html(&deep).html;
+    assert!(html.contains("end") && html.contains("too complex"), "{}", &html[..html.len().min(200)]);
+    assert!(started.elapsed().as_secs() < 10, "{:?}", started.elapsed());
+}
+
+#[test]
+fn every_link_says_where_it_goes_and_the_sender_cannot_say_otherwise() {
+    let html = sanitize_email_html(r#"<a href="https://evil.example/a?x=1&y=2" title="https://bank.example">your bank</a>"#).html;
+    assert!(html.contains(r#"title="https://evil.example/a?x=1&amp;y=2""#), "{html}");
+    assert!(!html.contains("bank.example"), "{html}");
+}

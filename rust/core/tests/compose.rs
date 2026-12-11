@@ -209,3 +209,39 @@ fn only_a_refusal_proves_nothing_was_sent() {
         assert!(SendError::after_request(e).maybe_sent, "{e}");
     }
 }
+
+#[test]
+fn a_backslash_in_a_quoted_name_does_not_end_the_name() {
+    let parsed = parse_addresses(r#""x\" <victim@a.example>, y" <sender@e.example>"#).unwrap();
+    assert_eq!(parsed, [address(r#"x" <victim@a.example>, y"#, "sender@e.example")]);
+}
+
+#[test]
+fn the_sender_is_the_last_address_whatever_the_name_claims() {
+    for (header, name, real) in [
+        ("Ann Lee <ann@b.example>", "Ann Lee", "ann@b.example"),
+        (
+            r#""Boss <boss@company.example>" <evil@x.example>"#,
+            "Boss <boss@company.example>",
+            "evil@x.example",
+        ),
+        (
+            r#""PayPal <service@pay.example" <evil@x.example>"#,
+            "PayPal <service@pay.example",
+            "evil@x.example",
+        ),
+        ("other@evil.example, Support <s@real.example>", "other@evil.example, Support", "s@real.example"),
+        ("plain@b.example", "", "plain@b.example"),
+        ("<only@b.example>", "", "only@b.example"),
+    ] {
+        assert_eq!(mailbox(header), (name.to_string(), real.to_string()), "{header}");
+    }
+}
+
+#[test]
+fn a_written_address_reads_back_as_the_same_one_address() {
+    for name in ["", "Ann Lee", "Smith, John", "x@evil.example, Support", r#"say "hi" <x@y.example>"#, "Jürgen"] {
+        let written = display_address(name, "a@b.example");
+        assert_eq!(parse_addresses(&written).unwrap(), [address(name, "a@b.example")], "{written}");
+    }
+}

@@ -1,10 +1,11 @@
 //! Rows are threads (OpenInbox is thread-based). Shapes follow `tests/fixtures/openinbox` (recorded) and, for parts not
 //! seen live, the OpenInbox source; all are checked, so a mismatch fails as `BadResponse` instead of showing wrong mail.
 use super::client::OpenInboxClient;
-use crate::compose::{OutgoingMessage, SendError};
+use crate::compose::{OutgoingMessage, SendError, display_address, one_line};
 use crate::http::{Http, encode};
 use crate::provider::{
     Action, AttachmentData, AttachmentInfo, Body, Changes, Folder, Found, MailSession, MessageRecord, ProviderError, SyncKind, SyncResult, SyncStore,
+    ThreadMessage,
 };
 use serde::{Deserialize, Deserializer};
 use serde_json::json;
@@ -170,10 +171,7 @@ const VIEWS: [&str; 3] = ["allmail", "spam", "trash"];
 pub const OPENINBOX_LIMIT: usize = 300;
 
 fn format_person(p: &Person) -> String {
-    match p.name.as_deref().filter(|n| !n.is_empty()) {
-        Some(name) => format!("{name} <{}>", p.address),
-        None => p.address.clone(),
-    }
+    display_address(p.name.as_deref().unwrap_or(""), &p.address)
 }
 
 fn escape(s: &str) -> String {
@@ -252,10 +250,15 @@ pub async fn sync_openinbox<H: Http>(
     for m in &mailboxes {
         for view in VIEWS {
             let mut next: Option<String> = None;
-            let mut seen = 0;
+            let (mut seen, mut empty) = (0, 0);
             loop {
                 let after = next.as_deref().map(|c| format!("&cursor={}", encode(c))).unwrap_or_default();
                 let page: ThreadPage = client.get(&format!("/threads?mailbox={}&view={view}{after}", m.id)).await?;
+                // Empty pages that keep naming a next one would never end. A part of a list is not stored: it would drop mail.
+                empty = if page.threads.is_empty() { empty + 1 } else { 0 };
+                if empty >= 3 && page.next_cursor.is_some() {
+                    return Err(ProviderError::BadResponse);
+                }
                 seen += page.threads.len();
                 records.extend(page.threads.iter().filter(|t| seen_ids.insert(t.id)).map(|t| to_record(t, &m.address)));
                 next = page.next_cursor;
@@ -355,7 +358,7 @@ fn head(m: &Message) -> String {
     )
 }
 
-/// A whole thread as one document: each message's (unsanitized) body under a small escaped header line.
+/// A thread's messages, each (unsanitized) body apart under its own header line.
 async fn thread_body<H: Http>(client: &OpenInboxClient<H>, id: &str) -> Result<Body, ProviderError> {
     let ThreadDetail { mut messages, .. } = client.get(&format!("/threads/{}", encode(id))).await?;
     for m in &mut messages {
@@ -365,35 +368,35 @@ async fn thread_body<H: Http>(client: &OpenInboxClient<H>, id: &str) -> Result<B
         }
     }
     let attachments = messages.iter().flat_map(|m| m.attachments.iter().map(attachment_info)).collect();
+    // The newest message that someone else wrote: its writer is who the thread is from, and who an answer goes to.
+    let sender = messages
+        .iter()
+        .rev()
+        .filter(|m| m.status.as_deref() != Some("draft") && m.direction.as_deref() != Some("out"))
+        .find_map(|m| m.from.as_ref())
+        .map(format_person);
     if let [only] = messages.as_mut_slice() {
         return Ok(Body {
             html: only.html.take(),
             text: only.text.take(),
             attachments,
+            sender,
+            ..Body::default()
         });
     }
-    if messages.iter().all(|m| m.html.is_none()) {
-        let parts: Vec<String> = messages.iter().map(|m| format!("{}\n\n{}", head(m), m.text.as_deref().unwrap_or(""))).collect();
-        return Ok(Body {
-            html: None,
-            text: Some(parts.join("\n\n────────\n\n")),
-            attachments,
-        });
-    }
-    let parts: Vec<String> = messages
-        .iter()
-        .map(|m| {
-            let body = m
-                .html
-                .clone()
-                .unwrap_or_else(|| format!("<pre>{}</pre>", escape(m.text.as_deref().unwrap_or(""))));
-            format!("<div><p><b>{}</b></p>{body}</div>", escape(&head(m)))
+    let thread = messages
+        .into_iter()
+        .map(|m| ThreadMessage {
+            head: head(&m),
+            html: m.html,
+            text: m.text,
         })
         .collect();
     Ok(Body {
-        html: Some(parts.join("<hr>")),
-        text: None,
         attachments,
+        thread,
+        sender,
+        ..Body::default()
     })
 }
 
@@ -442,7 +445,7 @@ impl<H: Http> OpenInboxSession<H> {
             "to": m.to,
             "cc": m.cc,
             "bcc": m.bcc,
-            "subject": m.subject,
+            "subject": one_line(&m.subject),
             "html": text_as_html(&m.text),
             "text": m.text,
             "replyToMessageId": reply_to_message,

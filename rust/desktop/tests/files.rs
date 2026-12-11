@@ -59,3 +59,15 @@ fn nothing_is_overwritten_or_written_through_a_symlink() {
     assert_eq!(second.file_name().unwrap(), "report (2).pdf");
     assert_eq!(std::fs::read_to_string(&outside).unwrap(), "keep");
 }
+
+#[test]
+fn a_saved_file_carries_the_mark_that_makes_macos_check_it() {
+    let path = save_attachment(&temp(), "tool.zip", b"x").unwrap();
+    let mark = std::process::Command::new("/usr/bin/xattr")
+        .args(["-p", "com.apple.quarantine"])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(mark.status.success(), "no quarantine mark");
+    assert!(String::from_utf8_lossy(&mark.stdout).contains(";Harbor Mail;"));
+}

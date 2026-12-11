@@ -19,6 +19,12 @@ tokio = { version = "1.54.1", features = ["net", "time", "io-util", "sync", "mac
 url = "2.5.9"
 uuid = { version = "1.29.3", features = ["v4"] }
 
+# macOS itself: links open through it, and saved files get its quarantine mark. All are already in the build.
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2.191"
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSWorkspace"] }
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSString", "NSURL"] }
+
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
 

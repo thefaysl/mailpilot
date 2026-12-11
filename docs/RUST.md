@@ -43,3 +43,12 @@ installed in Applications as the daily app. Next: P7 (release), which needs the 
 - Disconnect does not revoke Google access (both apps use one Google client).
 - `tauri-driver` does not drive macOS, so the 35 Playwright `_electron` tests are replaced by Rust tests of the services
   and commands, plus browser tests of the UI against a fake backend.
+
+## Security fixes (2026-12-11, owner's order after two audits)
+- Replies go to the real address; names with commas or quotes stay one person.
+- Each message of an OpenInbox thread is cleaned on its own, in a box; the latest writer is the sender.
+- Saved attachments carry the macOS quarantine mark; names lose text-direction characters; at most 100 are listed.
+- Limits: 2 MB of a body, 80 MB for one answer, 5 minutes for one account's sync, 5 seconds to clean one body.
+- An unconfirmed message stays unconfirmed; a message that could not be saved is not sent; sent words are removed.
+- A late token refresh cannot restore a removed sign-in; the sign-in link opens through macOS, not a command line.
+- Not changed: **Disconnect** still does not end Google access (owner's decision, R4). Revisit when the old build goes.

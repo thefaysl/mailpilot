@@ -33,9 +33,11 @@ fn outcome(request_line: &str, expected_state: &str) -> Option<Result<String, St
         return None;
     }
     let q = |name: &str| url.query_pairs().find(|(k, _)| k == name).map(|(_, v)| v.into_owned());
-    Some(if q("state").as_deref() != Some(expected_state) {
-        Err("state_mismatch".into())
-    } else if let Some(error) = q("error") {
+    // A request without this sign-in's state is not its answer: the receiver keeps waiting.
+    if q("state").as_deref() != Some(expected_state) {
+        return None;
+    }
+    Some(if let Some(error) = q("error") {
         let safe = error.len() <= 64 && error.bytes().all(|b| b.is_ascii_lowercase() || b == b'_');
         Err(if safe { error } else { "provider_error".into() })
     } else {

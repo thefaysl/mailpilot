@@ -70,13 +70,62 @@ pub fn is_address(s: &str) -> bool {
         })
 }
 
+/// A display name without its surrounding quotes and escapes.
+fn unquote(name: &str) -> String {
+    let Some(inner) = name.strip_prefix('"').and_then(|n| n.strip_suffix('"')) else {
+        return name.to_string();
+    };
+    let mut out = String::new();
+    let mut chars = inner.chars();
+    while let Some(c) = chars.next() {
+        out.extend(if c == '\\' { chars.next() } else { Some(c) });
+    }
+    out.trim().to_string()
+}
+
+/// A From header as its display name and its real address: the last `<…>` outside quotes, so a name that holds an
+/// address or a comma stays a name.
+pub fn mailbox(header: &str) -> (String, String) {
+    let (mut quoted, mut escaped, mut open) = (false, false, None);
+    for (i, c) in header.char_indices() {
+        match c {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
+            '"' => quoted = !quoted,
+            '<' if !quoted => open = Some(i),
+            _ => {}
+        }
+    }
+    // A quote that never closes hides nothing: the last `<` is then the address.
+    match open.or_else(|| quoted.then(|| header.rfind('<')).flatten()) {
+        Some(i) => (unquote(header[..i].trim()), header[i + 1..].trim().trim_end_matches('>').trim().to_string()),
+        None => (String::new(), header.trim().to_string()),
+    }
+}
+
+/// `Name <a@b.c>` for the To and Cc fields, quoted when the name could be read as more than a name. Nothing is encoded:
+/// this is the text a person sees, and `parse_addresses` reads it back as the same one address.
+pub fn display_address(name: &str, address: &str) -> String {
+    let name: String = one_line(name).chars().take(200).collect();
+    if name.is_empty() {
+        return address.to_string();
+    }
+    if name.chars().all(|c| c.is_alphanumeric() || " !#$%&'*+/=?^_`{|}~-.".contains(c)) {
+        format!("{name} <{address}>")
+    } else {
+        format!("\"{}\" <{address}>", name.replace('\\', "\\\\").replace('"', "\\\""))
+    }
+}
+
 /// Parses what a person types in To/Cc/Bcc: `a@b.c, Ann Lee <ann@b.c>; "Lee, Ann" <ann@b.c>`. `None` when any entry
 /// is not a valid address: nothing is ever sent to a guessed one.
 pub fn parse_addresses(input: &str) -> Option<Vec<Address>> {
     let mut parts = vec![String::new()];
-    let (mut quoted, mut angle) = (false, false);
+    let (mut quoted, mut angle, mut escaped) = (false, false, false);
     for ch in input.chars() {
         match ch {
+            _ if escaped => escaped = false,
+            '\\' if quoted => escaped = true,
             '"' => quoted = !quoted,
             '<' if !quoted => angle = true,
             '>' if !quoted => angle = false,
@@ -98,13 +147,13 @@ pub fn parse_addresses(input: &str) -> Option<Vec<Address>> {
             Some((name, address)) if !address.contains('>') => (name.trim(), address.trim()),
             _ => ("", p),
         };
-        let name = name.strip_prefix('"').and_then(|n| n.strip_suffix('"')).unwrap_or(name).trim();
+        let name = unquote(name);
         if !is_address(address) || name.chars().any(char::is_control) || name.chars().count() > 200 {
             return None;
         }
         if !out.iter().any(|a| a.address.eq_ignore_ascii_case(address)) {
             out.push(Address {
-                name: name.to_string(),
+                name: name.clone(),
                 address: address.to_string(),
             });
         }
@@ -118,7 +167,7 @@ pub fn base64_url(s: &str) -> String {
 }
 
 /// Every control character (CR and LF included) becomes a space: the text cannot start a new header.
-fn one_line(s: &str) -> String {
+pub fn one_line(s: &str) -> String {
     s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string()
 }
 

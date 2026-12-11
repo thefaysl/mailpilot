@@ -449,3 +449,70 @@ async fn a_second_page_of_server_matches_is_fetched_and_stored_too() {
     assert!(first.messages.iter().all(|m| second.messages.iter().all(|n| n.id != m.id)));
     assert!(r.mail.open_message(&g, &second.messages[0].id).await.is_ok());
 }
+
+/// An OpenInbox thread with these message bodies, synced; returns its account and message id.
+async fn thread_of(r: &Rig, bodies: &[&str]) -> (String, String) {
+    let account = openinbox(r, 0).await;
+    let id = {
+        let mut s = r.world.openinbox.state();
+        let mailbox = s.mailbox_id(0);
+        let id = s.add_thread(mailbox, bodies.len() as u64);
+        let t = s.threads.get_mut(&id).unwrap();
+        for (i, (m, html)) in t.messages.iter_mut().zip(bodies).enumerate() {
+            m["html"] = serde_json::json!(html);
+            m["from"] = serde_json::json!({ "name": null, "address": format!("w{i}@example.com") });
+            m["direction"] = serde_json::json!("in");
+        }
+        id
+    };
+    r.mail.sync_one(&account).await;
+    (account, id.to_string())
+}
+
+#[tokio::test]
+async fn one_message_of_a_thread_cannot_hide_or_cover_another() {
+    let r = rig();
+    let (account, id) = thread_of(&r, &["<div style=\"position:fixed;top:0\">Pay here</div><!--", "<p>The real answer</p>"]).await;
+    let opened = r.mail.open_message(&account, &id).await.unwrap();
+    assert_eq!(opened.message.from, "w1@example.com", "the writer of the latest message");
+    let cached = store::get_message(&r.db.lock(), &account, &id).unwrap().unwrap();
+    let html = cached.body_html.unwrap();
+    assert!(html.contains("<p>The real answer</p>"), "{html}");
+    // Each message, and each body under its header line, is a box that clips what is inside it.
+    assert_eq!(html.matches("contain:paint").count(), 4, "{html}");
+    // A later sync does not put the first participant back.
+    r.world.openinbox.state().change_thread(id.parse().unwrap(), "starred", serde_json::json!(true));
+    r.mail.sync_one(&account).await;
+    let cached = store::get_message(&r.db.lock(), &account, &id).unwrap().unwrap();
+    assert_eq!(cached.summary.from, "w1@example.com");
+}
+
+#[tokio::test]
+async fn a_huge_body_and_endless_attachments_are_cut_and_names_cannot_turn_around() {
+    let r = rig();
+    let huge = format!("<p>{}</p>", "é".repeat(3_000_000));
+    let (account, id) = thread_of(&r, &[&huge]).await;
+    for _ in 0..150 {
+        r.world
+            .openinbox
+            .state()
+            .add_attachment(id.parse().unwrap(), "report_\u{202e}fdp.app", b"x", true);
+    }
+    let opened = r.mail.open_message(&account, &id).await.unwrap();
+    assert_eq!(opened.attachments.len(), 100);
+    assert!(opened.attachments.iter().all(|a| a.filename == "report_fdp.app"), "{:?}", opened.attachments[0]);
+    let cached = store::get_message(&r.db.lock(), &account, &id).unwrap().unwrap();
+    assert!(cached.body_html.unwrap().len() <= 2_100_000);
+    assert!(cached.body_text.unwrap().len() <= 2_100_000);
+}
+
+#[tokio::test]
+async fn an_account_that_never_answers_does_not_hold_up_the_others() {
+    let mut r = rig();
+    let g = gmail(&r).await;
+    let oi = openinbox(&r, 1).await;
+    std::sync::Arc::get_mut(&mut r.mail).unwrap().sync_deadline = std::time::Duration::from_millis(200);
+    r.world.openinbox_hangs.store(true, Ordering::SeqCst);
+    let states: Vec<(String, SyncState)> = r.mail.sync_all().await.unwrap().into_iter().map(|s| (s.account_id, s.state)).collect();
+    assert_eq!(states, [(g, SyncState::Ok), (oi, SyncState::Error)]);
+}

@@ -120,6 +120,8 @@ pub fn flags(opened: &Option<OpenMessageResult>) -> Option<(bool, bool, bool, bo
 
 #[derive(Clone, Copy)]
 pub struct State {
+    /// Whether this build can connect Gmail, an option next to OpenInbox. Not offered until known.
+    pub gmail: RwSignal<bool>,
     /// `None` while loading.
     pub accounts: RwSignal<Option<Vec<AccountSummary>>>,
     pub view: RwSignal<View>,
@@ -162,6 +164,7 @@ const FLAGS: [&str; 10] = ["c2", "c3", "c4", "c8", "c5", "c6", "c9", "c10", "c7"
 impl State {
     pub fn new() -> Self {
         State {
+            gmail: RwSignal::new(false),
             accounts: RwSignal::new(None),
             view: RwSignal::new(View::inbox()),
             filter: RwSignal::new(Filter::All),
@@ -404,6 +407,9 @@ impl State {
     }
 
     pub fn load_accounts(self) {
+        spawn_local(async move {
+            self.gmail.set(invoke::<bool>("gmail_available", ()).await.unwrap_or(false));
+        });
         spawn_local(async move {
             match invoke::<Vec<AccountSummary>>("list_accounts", ()).await {
                 Ok(list) => {

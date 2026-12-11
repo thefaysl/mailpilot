@@ -6,6 +6,7 @@
   ],
   "permissions": [
     
+    "allow-gmail-available",
     "allow-list-accounts",
     "allow-check-accounts",
     "allow-connect-gmail",

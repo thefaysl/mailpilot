@@ -68,7 +68,11 @@ fn upsert(db: &Connection, account: &str, m: &MessageRecord, found: bool) -> rus
            subject, snippet, received_at, unread, starred, search_only)
          VALUES (:a, :id, :thread, :from, :to, :cc, :subject, :snippet, :date, :unread, :starred, :found)
          ON CONFLICT (account_id, provider_message_id) DO UPDATE SET
-           provider_thread_id = excluded.provider_thread_id, from_header = excluded.from_header, to_header = excluded.to_header,
+           provider_thread_id = excluded.provider_thread_id, to_header = excluded.to_header,
+           -- Once the body was read, its latest writer stays (see set_sender) until something newer arrives.
+           from_header = CASE WHEN excluded.received_at <= email_messages.received_at
+             AND coalesce(email_messages.body_html, email_messages.body_text) IS NOT NULL
+             THEN email_messages.from_header ELSE excluded.from_header END,
            cc_header = excluded.cc_header, subject = excluded.subject, snippet = excluded.snippet,
            received_at = excluded.received_at, unread = excluded.unread, starred = excluded.starred,
            -- Once a sync lists it, a search match is an ordinary message; a later search does not change that back.
@@ -304,6 +308,15 @@ pub fn delete_message(db: &Connection, account: &str, id: &str) -> rusqlite::Res
     db.execute(
         "DELETE FROM email_messages WHERE account_id = ? AND provider_message_id = ?",
         params![account, id],
+    )
+    .map(drop)
+}
+
+/// Who a thread is from, once its body told.
+pub fn set_sender(db: &Connection, account: &str, id: &str, from: &str) -> rusqlite::Result<()> {
+    db.execute(
+        "UPDATE email_messages SET from_header = ? WHERE account_id = ? AND provider_message_id = ?",
+        params![from, account, id],
     )
     .map(drop)
 }

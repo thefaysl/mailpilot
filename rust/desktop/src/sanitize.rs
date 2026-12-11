@@ -4,6 +4,8 @@
 use ammonia::{Builder, UrlRelative};
 use std::borrow::Cow;
 use std::collections::{HashMap, HashSet};
+use std::sync::mpsc;
+use std::time::Duration;
 
 const TAGS: &[&str] = &[
     "a",
@@ -124,6 +126,24 @@ pub struct Sanitized {
     pub remote_images_blocked: usize,
 }
 
+/// Gives every link its address as the tooltip, so the person sees where it goes; a title the sender wrote is dropped.
+/// Reads the serializer's output, like the image pass below.
+fn title_links(tag: &str) -> Cow<'_, str> {
+    let value = |name: &str| {
+        let from = tag.find(name)? + name.len();
+        Some(&tag[from..from + tag[from..].find('"')?])
+    };
+    let Some(href) = tag.starts_with("<a ").then(|| value(" href=\"")).flatten() else {
+        return Cow::Borrowed(tag);
+    };
+    let mut out = tag.to_string();
+    if let Some(title) = value(" title=\"") {
+        out = out.replacen(&format!(" title=\"{title}\""), "", 1);
+    }
+    out.pop(); // `>`
+    Cow::Owned(format!("{out} title=\"{href}\">"))
+}
+
 /// Removes every `<img>` that lost its `src`. The input is the serializer's output: attribute values are always
 /// double-quoted with `"` escaped, and `<` in text is escaped, so a quote-aware scan for tags is exact.
 fn drop_images_without_source(html: &str) -> (String, usize) {
@@ -143,7 +163,7 @@ fn drop_images_without_source(html: &str) -> (String, usize) {
         if (tag.starts_with("<img ") || tag == "<img>") && !tag.contains(" src=\"") {
             dropped += 1;
         } else {
-            out.push_str(tag);
+            out.push_str(&title_links(tag));
         }
         rest = &rest[end..];
     }
@@ -151,7 +171,40 @@ fn drop_images_without_source(html: &str) -> (String, usize) {
     (out, dropped)
 }
 
+/// How long one body may take to clean. The parser's time grows with the square of the nesting depth (100,000 boxes held
+/// it for minutes) and of the attributes of a tag; a clock catches every such shape, a look at the source does not.
+const BUDGET: Duration = Duration::from_secs(5);
+
+/// The words of HTML that is not parsed: everything between tags, escaped again.
+fn words_only(html: &str) -> String {
+    let mut text = String::new();
+    for (i, piece) in html.split('<').enumerate() {
+        text.push_str(if i == 0 {
+            piece
+        } else {
+            piece.split_once('>').map_or("", |(_, after)| after)
+        });
+    }
+    format!(
+        "<p>This message is too complex to show with its design.</p><pre style=\"white-space:pre-wrap;font:inherit\">{}</pre>",
+        escape_text(&text)
+    )
+}
+
+/// Cleans on a thread of its own: past the budget the message is shown as its words, and that thread is left to end.
 pub fn sanitize_email_html(dirty: &str) -> Sanitized {
+    let (done, result) = mpsc::channel();
+    let input = dirty.to_string();
+    std::thread::spawn(move || {
+        let _ = done.send(clean(&input));
+    });
+    result.recv_timeout(BUDGET).unwrap_or_else(|_| Sanitized {
+        html: words_only(dirty),
+        remote_images_blocked: 0,
+    })
+}
+
+fn clean(dirty: &str) -> Sanitized {
     let tag_attributes: HashMap<&str, HashSet<&str>> = [("a", vec!["href", "name"]), ("img", vec!["src", "alt"]), ("font", vec!["face", "size"])]
         .into_iter()
         .map(|(t, a)| (t, a.into_iter().collect()))

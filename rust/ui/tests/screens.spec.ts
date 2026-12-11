@@ -553,3 +553,31 @@ test('Appearance changes background, shade, gradient and glass, and keeps them',
   await expect(root).toHaveAttribute('data-shade', 'grey')
   await expect(root).toHaveClass(/dark/)
 })
+
+test('a message that could not be saved is neither called saved nor sent', async ({ page }) => {
+  await start(page, '?fail=save_draft')
+  const sheet = await write(page)
+  await expect(sheet.getByTestId('compose-status')).toContainText('Not saved')
+  await sheet.getByRole('button', { name: 'Send' }).click()
+  await expect(sheet.getByTestId('compose-problem')).toContainText('it was not sent')
+  await expect(page.getByText(/^Sent from/)).toBeHidden()
+})
+
+test('OpenInbox comes first and Gmail is an option that a build without Google does not show', async ({ page }) => {
+  await start(page)
+  await page.getByRole('navigation').getByRole('button', { name: 'Accounts' }).click()
+  const sheet = page.getByRole('dialog', { name: 'Accounts' })
+  await expect(sheet.getByRole('button', { name: 'Add OpenInbox account' })).toHaveClass(/primary/)
+  await expect(sheet.getByRole('button', { name: 'Connect Gmail' })).toHaveClass(/secondary/)
+  const [openinbox, gmail] = await Promise.all(
+    ['Add OpenInbox account', 'Connect Gmail'].map((name) => sheet.getByRole('button', { name }).evaluate((b) => b.getBoundingClientRect().left)),
+  )
+  expect(openinbox).toBeLessThan(gmail)
+
+  await page.goto('/?scenario=none&gmail=off')
+  await expect(page.getByText('Connect your OpenInbox account.')).toBeVisible()
+  await expect(page.getByText(/Gmail/)).toBeHidden()
+  await page.getByRole('button', { name: 'Connect an account' }).click()
+  await expect(page.getByRole('button', { name: 'Add OpenInbox account' })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Connect Gmail' })).toBeHidden()
+})

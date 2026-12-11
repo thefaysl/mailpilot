@@ -7,6 +7,10 @@ use harbor_desktop::db::{self, Db};
 use harbor_desktop::mail::Mail;
 use harbor_desktop::outbox::Outbox;
 use harbor_desktop::{attachments, http, message, store, vault};
+#[cfg(target_os = "macos")]
+use objc2_app_kit::NSWorkspace;
+#[cfg(target_os = "macos")]
+use objc2_foundation::{NSString, NSURL};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::webview::NewWindowResponse;
@@ -51,12 +55,21 @@ fn route(url: &tauri::Url) -> Route {
     }
 }
 
+/// Asks macOS directly. A command line (`open <url>`) would show the sign-in's `state` to every user of this Mac.
+#[cfg(target_os = "macos")]
 fn open_externally(url: &str) -> Result<(), String> {
-    std::process::Command::new("/usr/bin/open")
-        .arg(url)
-        .spawn()
-        .map(drop)
-        .map_err(|e| e.to_string())
+    let url = NSURL::URLWithString(&NSString::from_str(url)).ok_or("not an address")?;
+    if NSWorkspace::sharedWorkspace().openURL(&url) {
+        Ok(())
+    } else {
+        Err("macOS did not open the address".into())
+    }
+}
+
+/// Only macOS is built and tested.
+#[cfg(not(target_os = "macos"))]
+fn open_externally(_url: &str) -> Result<(), String> {
+    Err("opening links is not built for this system".into())
 }
 
 fn google() -> Google {
@@ -68,8 +81,11 @@ fn google() -> Google {
 }
 
 fn start(app: &tauri::App) -> Result<App, Box<dyn std::error::Error>> {
-    // MAILPILOT_USER_DATA is the test hook. Its own folder while the Electron app is still in use.
-    let test = std::env::var_os("MAILPILOT_USER_DATA").map(PathBuf::from);
+    // MAILPILOT_USER_DATA is the test hook, in debug builds only: a release always uses its own folder.
+    let test = cfg!(debug_assertions)
+        .then(|| std::env::var_os("MAILPILOT_USER_DATA"))
+        .flatten()
+        .map(PathBuf::from);
     let dir = match &test {
         Some(dir) => dir.clone(),
         None => app.path().data_dir()?.join("MailPilot-rust"),
@@ -161,6 +177,7 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
+            commands::gmail_available,
             commands::list_accounts,
             commands::check_accounts,
             commands::connect_gmail,

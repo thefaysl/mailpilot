@@ -53,6 +53,8 @@ pub struct Accounts<H> {
     pub timeout: Duration,
     /// Cancels the sign-in that is waiting for the browser, if any.
     pending: Mutex<Option<oneshot::Sender<()>>>,
+    /// Held while a saved sign-in is rewritten or removed, so a late write cannot bring a removed one back.
+    secrets: Mutex<()>,
 }
 
 struct Row {
@@ -106,7 +108,13 @@ impl<H: Http> Accounts<H> {
             open_browser: Box::new(open_browser),
             timeout: Duration::from_secs(300),
             pending: Mutex::new(None),
+            secrets: Mutex::new(()),
         }
+    }
+
+    /// Gmail is an option: a build without a Google client does not offer it.
+    pub fn gmail_available(&self) -> bool {
+        self.google.client_id.is_some()
     }
 
     pub fn list(&self) -> Result<Vec<AccountSummary>, ProviderError> {
@@ -310,7 +318,12 @@ impl<H: Http> Accounts<H> {
         Ok(OpenInboxClient::new(saved.origin, &self.http, saved.cookies))
     }
 
+    fn secrets(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.secrets.lock().unwrap_or_else(|p| p.into_inner())
+    }
+
     pub fn save_cookies(&self, id: &str, cookies: Cookies) {
+        let _held = self.secrets();
         let Ok(row) = self.row(id) else { return }; // disconnected meanwhile
         if let Ok(Some(saved)) = self.secret::<SavedOpenInbox>(&row.credential) {
             let _ = self.put(&row.credential, &SavedOpenInbox { cookies, ..saved });
@@ -337,6 +350,9 @@ impl<H: Http> Accounts<H> {
         };
         match oauth::refresh(&self.http, &client, &tokens.refresh_token, now_ms()).await {
             Ok(t) => {
+                let _held = self.secrets();
+                // Disconnected while Google answered: nothing is stored.
+                self.row(id)?;
                 self.put(
                     &row.credential,
                     &SavedTokens {
@@ -358,6 +374,7 @@ impl<H: Http> Accounts<H> {
 
     /// Forgets the cached access token (after a 401), so the next `access_token` refreshes.
     pub fn invalidate_access_token(&self, id: &str) {
+        let _held = self.secrets();
         let Ok(row) = self.row(id) else { return };
         if let Ok(Some(tokens)) = self.secret::<SavedTokens>(&row.credential) {
             let _ = self.put(&row.credential, &SavedTokens { expires_at: 0, ..tokens });
@@ -385,6 +402,7 @@ impl<H: Http> Accounts<H> {
             let client = OpenInboxClient::new(s.origin, &self.http, s.cookies);
             let _ = client.post_only("/auth/logout", serde_json::json!({})).await;
         }
+        let _held = self.secrets();
         self.vault.delete(&row.credential).map_err(|_| ProviderError::Store)?;
         self.db
             .lock()

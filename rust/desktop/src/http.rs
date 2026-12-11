@@ -3,8 +3,14 @@
 use harbor_core::http::{Http, Method, NetworkError, Request, Response};
 use std::time::Duration;
 
+/// The most one answer may hold: attachments arrive base64-encoded inside it, and Gmail allows 50 MB of them.
+const LIMIT: usize = 80 * 1024 * 1024;
+
 #[derive(Clone)]
-pub struct Client(reqwest::Client);
+pub struct Client {
+    http: reqwest::Client,
+    limit: usize,
+}
 
 impl Client {
     pub fn new() -> Result<Self, String> {
@@ -12,7 +18,11 @@ impl Client {
             .redirect(reqwest::redirect::Policy::none())
             .timeout(Duration::from_secs(15))
             .build();
-        client.map(Client).map_err(|e| e.to_string())
+        client.map(|http| Client { http, limit: LIMIT }).map_err(|e| e.to_string())
+    }
+
+    pub fn with_limit(self, limit: usize) -> Self {
+        Client { limit, ..self }
     }
 }
 
@@ -23,7 +33,7 @@ impl Http for Client {
             Method::Post => reqwest::Method::POST,
             Method::Delete => reqwest::Method::DELETE,
         };
-        let mut builder = self.0.request(method, &request.url);
+        let mut builder = self.http.request(method, &request.url);
         for (name, value) in request.headers {
             builder = builder.header(name, value);
         }
@@ -33,7 +43,7 @@ impl Http for Client {
             None if request.method == Method::Post => builder = builder.header(reqwest::header::CONTENT_LENGTH, 0),
             None => {}
         }
-        let response = builder.send().await.map_err(|_| NetworkError)?;
+        let mut response = builder.send().await.map_err(|_| NetworkError)?;
         let status = response.status().as_u16();
         let set_cookies = response
             .headers()
@@ -41,7 +51,14 @@ impl Http for Client {
             .iter()
             .filter_map(|v| v.to_str().ok().map(String::from))
             .collect();
-        let body = response.bytes().await.map_err(|_| NetworkError)?.to_vec();
+        // Read piece by piece, so a server cannot fill the memory.
+        let mut body = Vec::new();
+        while let Some(piece) = response.chunk().await.map_err(|_| NetworkError)? {
+            if body.len() + piece.len() > self.limit {
+                return Err(NetworkError);
+            }
+            body.extend_from_slice(&piece);
+        }
         Ok(Response { status, set_cookies, body })
     }
 }

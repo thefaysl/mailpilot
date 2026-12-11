@@ -78,12 +78,25 @@ pub struct AttachmentInfo {
     pub size: u64,
 }
 
+/// One message of a thread, raw. The app cleans each on its own, so one message cannot reach into the next.
+#[derive(Debug, Default)]
+pub struct ThreadMessage {
+    /// Who wrote it and when, as plain text.
+    pub head: String,
+    pub html: Option<String>,
+    pub text: Option<String>,
+}
+
 /// Raw (unsanitized) body. The app sanitizes it before storing or showing it.
 #[derive(Debug, Default)]
 pub struct Body {
     pub html: Option<String>,
     pub text: Option<String>,
     pub attachments: Vec<AttachmentInfo>,
+    /// A thread of several messages: then `html` and `text` are `None`.
+    pub thread: Vec<ThreadMessage>,
+    /// Who the list item is from, where only the body tells (a thread's latest writer).
+    pub sender: Option<String>,
 }
 
 #[derive(Debug)]

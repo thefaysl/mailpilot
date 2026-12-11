@@ -50,6 +50,8 @@ pub enum Browser {
     Deny,
     /// Never comes back.
     Away,
+    /// A forged request reaches the app first, then the real answer.
+    ForgedThenApprove,
 }
 
 /// Google's token endpoint, Gmail and an OpenInbox server behind one `Http`, routed by host.
@@ -60,6 +62,11 @@ pub struct World {
     pub challenge: Mutex<String>,
     pub grant_revoked: AtomicBool,
     pub google_offline: AtomicBool,
+    /// A token refresh waits for `release` while this is set.
+    pub hold_refresh: AtomicBool,
+    pub release: tokio::sync::Notify,
+    /// OpenInbox never answers.
+    pub openinbox_hangs: AtomicBool,
     pub token_calls: Mutex<Vec<String>>,
 }
 
@@ -107,25 +114,33 @@ impl World {
         let q: HashMap<String, String> = url.query_pairs().into_owned().collect();
         *self.challenge.lock().unwrap() = q["code_challenge"].clone();
         let query = match *self.browser.lock().unwrap() {
-            Browser::Approve => format!("code=code-1&state={}", q["state"]),
+            Browser::Approve | Browser::ForgedThenApprove => format!("code=code-1&state={}", q["state"]),
             Browser::WrongState => "code=code-1&state=forged".into(),
             Browser::Deny => format!("error=access_denied&state={}", q["state"]),
             Browser::Away => return,
         };
         let redirect = Url::parse(&q["redirect_uri"]).unwrap();
+        let forged = (*self.browser.lock().unwrap() == Browser::ForgedThenApprove).then(|| "code=other&state=forged".to_string());
         std::thread::spawn(move || {
-            let mut socket = std::net::TcpStream::connect(("127.0.0.1", redirect.port().unwrap())).unwrap();
-            write!(socket, "GET {}?{query} HTTP/1.1\r\nhost: x\r\n\r\n", redirect.path()).unwrap();
-            let _ = socket.read_to_string(&mut String::new());
+            for query in forged.into_iter().chain([query]) {
+                let mut socket = std::net::TcpStream::connect(("127.0.0.1", redirect.port().unwrap())).unwrap();
+                write!(socket, "GET {}?{query} HTTP/1.1\r\nhost: x\r\n\r\n", redirect.path()).unwrap();
+                let _ = socket.read_to_string(&mut String::new());
+            }
         });
     }
 }
 
 impl Http for World {
     async fn send(&self, request: Request) -> Result<Response, NetworkError> {
+        let refresh = request.body.as_deref().is_some_and(|b| b.starts_with(b"grant_type=refresh_token"));
+        if refresh && self.hold_refresh.load(Ordering::SeqCst) {
+            self.release.notified().await;
+        }
         match Url::parse(&request.url).unwrap().host_str().unwrap() {
             "oauth2.googleapis.com" => self.google(&request),
             "gmail.googleapis.com" => self.gmail.send(request).await,
+            _ if self.openinbox_hangs.load(Ordering::SeqCst) => std::future::pending().await,
             _ => self.openinbox.send(request).await,
         }
     }
@@ -153,6 +168,9 @@ pub fn rig() -> Rig {
         challenge: Mutex::new(String::new()),
         grant_revoked: false.into(),
         google_offline: false.into(),
+        hold_refresh: false.into(),
+        release: Default::default(),
+        openinbox_hangs: false.into(),
         token_calls: Mutex::default(),
     });
     let vault = Arc::new(MemoryVault::default());

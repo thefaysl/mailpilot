@@ -41,7 +41,6 @@ The owner decided to rewrite the app in Rust (Tauri + Leptos) with a new UI. The
 ### Day 0 — owner, manual (no code)
 - Google Cloud project, Gmail API enabled, OAuth consent screen in Testing, owner added as test user,
   "Desktop app" OAuth client (loopback redirect).
-- Microsoft Entra app registration (public client, personal + work accounts) — needed by P5, can wait.
 - Google app moved from Testing to In production (unverified, personal use): Testing signs every account out after
   7 days. Domain mailbox IMAP details for P3b.
 - Done when: client IDs (not secrets) are recorded in `.env.local` (git-ignored) and the consent screen loads.
@@ -99,11 +98,11 @@ signatures. From this stage on there is no Codex review step (owner's decision);
 
 ### 1.0 target (decided 2026-11-15)
 Harbor Mail 1.0 is for the owner and a few people, on macOS. Required: P3b, P3c, P4b, P6, P7 (signed + notarized,
-installer, update path, setup notes for friends). Outlook (P5) comes after 1.0. Zoho stays out (free plan).
+installer, update path, setup notes for friends). No other provider is planned: OpenInbox and Gmail only (decided 2026-12-11). Zoho stays out (free plan).
 
-### P5 — Microsoft Graph (after 1.0)
-Read + write via the same contract, delta sync with opaque delta links, expired delta recovery, 429/Retry-After.
-Accept: passes the shared contract suite; throttling and expired-delta fixture tests.
+### P5 — Microsoft Graph (dropped 2026-12-11)
+The owner decided that the app serves OpenInbox, with Gmail as an option, and nothing else. Gmail shows in the screens only
+when the build has a Google client; a build without one needs no Google verification.
 
 ### P6 — Hardening (numbers, not adjectives)
 Offline state, auth-expired/provider-error states, keyboard navigation + focus, performance, cache wipe+rebuild,
@@ -114,7 +113,7 @@ drafts/outbox/settings.
 
 ### P7 — Release (required for 1.0: the owner + a few people)
 Before distributing: the Google Desktop client secret is baked into personal builds (see `docs/phases/P2a.md`); revisit.
-Developer ID signing, hardened runtime, notarization, Google verification/CASA, Microsoft publisher verification.
+Developer ID signing, hardened runtime, notarization, Google verification/CASA (only for a build that offers Gmail).
 
 ## Known open items
 - Name (2026-11-15): shown as **Harbor Mail** ("MailPilot" is taken by Mindsense's Mail Pilot; Apple/Claris is

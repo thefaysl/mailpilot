@@ -242,22 +242,30 @@ fn openinbox_attachments_are_reachable_only_through_their_own_thread() {
 }
 
 #[test]
-fn openinbox_a_thread_becomes_one_document_and_deferred_bodies_are_fetched() {
+fn openinbox_a_thread_keeps_each_message_apart_and_names_who_wrote_last() {
     let oi = oi_with(0);
     let id = {
         let mut s = oi.state();
         let mailbox = s.mailbox_id(0);
-        let id = s.add_thread(mailbox, 2);
+        let id = s.add_thread(mailbox, 3);
         let t = s.threads.get_mut(&id).unwrap();
         t.messages[0]["from"] = json!({ "name": "<img src=x>", "address": "p@example.com" });
         t.messages[1]["htmlDeferred"] = json!(true);
+        t.messages[1]["from"] = json!({ "name": "Later, Author", "address": "later@example.com" });
+        t.messages[2]["from"] = json!({ "name": null, "address": "me@example.com" });
+        for (m, direction) in t.messages.iter_mut().zip(["in", "in", "out"]) {
+            m["direction"] = json!(direction);
+        }
         id
     };
     let body = block_on(oi.session("person2@example.com").body(&id.to_string())).unwrap();
-    let html = body.html.unwrap();
-    assert!(html.contains("&#60;img src=x&#62; &#60;p@example.com&#62; · "), "{html}");
-    assert!(html.contains(&format!("<p>Body {id}.1</p>")), "{html}");
-    assert!(html.contains(" UTC</b>"), "{html}");
+    assert_eq!((body.html, body.text), (None, None), "the app joins them after it cleaned each one");
+    assert_eq!(body.thread.len(), 3);
+    assert!(body.thread[0].head.starts_with("\"<img src=x>\" <p@example.com> · "), "{}", body.thread[0].head);
+    assert!(body.thread[0].head.ends_with(" UTC"));
+    assert_eq!(body.thread[1].html.as_deref(), Some(format!("<p>Body {id}.1</p>").as_str()));
+    // The newest message that someone else wrote.
+    assert_eq!(body.sender.as_deref(), Some("\"Later, Author\" <later@example.com>"));
 }
 
 #[test]
@@ -356,4 +364,27 @@ fn openinbox_search_returns_only_owned_mailboxes_and_says_when_the_server_cannot
     assert!(found[0].label_ids.contains(&"INBOX".to_string()));
     o.state().no_search = true;
     assert_eq!(block_on(session.search("pelican", None, 50)).unwrap_err(), ProviderError::NotFound);
+}
+
+#[test]
+fn openinbox_a_received_subject_cannot_add_a_line_to_what_is_sent() {
+    let oi = oi_with(0);
+    let s = oi.session("person2@example.com");
+    block_on(s.send(&OutgoingMessage {
+        subject: "Re: x\r\nBcc: evil@x.example".into(),
+        ..mail()
+    }))
+    .unwrap();
+    let state = oi.state();
+    assert_eq!(state.drafts.values().next().unwrap().input["subject"], "Re: x  Bcc: evil@x.example");
+}
+
+#[test]
+fn openinbox_empty_pages_that_never_end_fail_the_sync_and_change_nothing() {
+    let oi = oi_with(1);
+    let s = oi.session("person2@example.com");
+    oi.state().endless_pages = true;
+    let mut store = MemoryStore::default();
+    assert_eq!(block_on(s.sync(&mut store)).unwrap_err(), ProviderError::BadResponse);
+    assert_eq!(store.applies, 0);
 }

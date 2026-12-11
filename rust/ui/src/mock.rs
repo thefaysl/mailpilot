@@ -385,6 +385,7 @@ pub async fn call(command: &str, args: Value) -> Result<Value, String> {
     }
     let scenario = param("scenario").unwrap_or_default();
     match command {
+        "gmail_available" => ok(param("gmail").as_deref() != Some("off")),
         "list_accounts" | "check_accounts" => ok(accounts()),
         "sync_mail" => {
             pause(700).await;
@@ -520,6 +521,7 @@ pub async fn call(command: &str, args: Value) -> Result<Value, String> {
             ok(result)
         }
         "list_outbox" => STATE.with_borrow(|s| ok(s.outbox.iter().filter(|i| i.state != OutboxState::Sent).cloned().collect::<Vec<_>>())),
+        "save_draft" if param("fail").as_deref() == Some("save_draft") => Err("invalid request".into()),
         "save_draft" => ok(save(serde_json::from_value(args["draft"].clone()).map_err(|e| e.to_string())?)),
         "send_draft" => ok(send(args["id"].as_str().unwrap_or_default()).await),
         "delete_draft" => STATE.with_borrow_mut(|s| {

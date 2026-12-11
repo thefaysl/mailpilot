@@ -206,7 +206,7 @@ fn a_body_comes_back_as_html_or_text<H: Harness>() {
     let s = h.session();
     let id = synced(&s).inbox()[0].clone();
     let body = block_on(s.body(&id)).unwrap();
-    assert!(body.html.is_some() || body.text.is_some());
+    assert!(body.html.is_some() || body.text.is_some() || !body.thread.is_empty());
 }
 
 fn send_resolves_with_an_id_once_accepted<H: Harness>() {

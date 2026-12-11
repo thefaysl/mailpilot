@@ -122,7 +122,8 @@ impl Form {
             .all(|f| f.with_untracked(|v| v.trim().is_empty()))
     }
 
-    async fn save(self, state: State) -> Option<String> {
+    /// The stored draft, or `None` when this text could not be saved.
+    async fn save(self, state: State) -> Option<OutboxItem> {
         while self.saving.try_get_value()? {
             sleep(30).await;
         }
@@ -131,11 +132,12 @@ impl Form {
         let saved = invoke::<Option<OutboxItem>>("save_draft", Draft { draft: input }).await;
         // The sheet may have closed while we waited.
         let _ = self.saving.try_set_value(false);
-        if let Ok(Some(item)) = saved {
-            let _ = self.id.try_set_value(Some(item.id));
+        let saved = saved.ok().flatten();
+        if let Some(item) = &saved {
+            let _ = self.id.try_set_value(Some(item.id.clone()));
         }
         state.refresh_outbox();
-        self.id.try_get_value().flatten()
+        saved
     }
 }
 
@@ -225,8 +227,12 @@ fn Sheet(state: State, seed: Seed) -> impl IntoView {
             move || {
                 spawn_local(async move {
                     let _ = dirty.try_set_value(false);
-                    form.save(state).await;
-                    let _ = saved.try_set("Draft saved on this Mac");
+                    let kept = form.save(state).await.is_some();
+                    let _ = saved.try_set(if kept {
+                        "Draft saved on this Mac"
+                    } else {
+                        "Not saved: the text may be too long"
+                    });
                 })
             },
             std::time::Duration::from_millis(700),
@@ -241,7 +247,9 @@ fn Sheet(state: State, seed: Seed) -> impl IntoView {
         if dirty.get_value() && !discarded.get_value() && !form.empty() {
             let draft = form.input();
             spawn_local(async move {
-                let _ = invoke::<Option<OutboxItem>>("save_draft", Draft { draft }).await;
+                if !matches!(invoke::<Option<OutboxItem>>("save_draft", Draft { draft }).await, Ok(Some(_))) {
+                    state.toast("The last changes to your draft were not saved.");
+                }
                 state.refresh_outbox();
             });
         }
@@ -264,7 +272,8 @@ fn Sheet(state: State, seed: Seed) -> impl IntoView {
             state.compose.set(None);
         });
     };
-    let deliver = Callback::new(move |()| {
+    // `again`: the person was asked about a message that may already have gone out, and said yes.
+    let deliver = Callback::new(move |again: bool| {
         if sending.get_untracked() {
             return;
         }
@@ -276,17 +285,24 @@ fn Sheet(state: State, seed: Seed) -> impl IntoView {
         }
         spawn_local(async move {
             let name = state.account(&form.account.get_untracked()).map_or("the mail server", |a| a.provider.name());
-            let id = form.save(state).await;
-            let outcome = match id {
-                Some(id) => invoke::<SendOutcome>("send_draft", Id { id }).await,
-                None => Ok(Err(SendRefusal::NotFound)),
-            };
-            state.refresh_outbox();
             let show = |text: String, unknown: bool| {
                 let _ = sending.try_set(false);
                 let _ = problem.try_set(Some((text, unknown)));
                 let _ = saved.try_set("");
             };
+            // What is sent is the stored draft, so it must be the text on screen.
+            let Some(item) = form.save(state).await else {
+                return show(
+                    "This message could not be saved, so it was not sent. Shorten the subject or the recipients.".into(),
+                    false,
+                );
+            };
+            // The stored state decides, not what this sheet knew when it opened.
+            if item.state == OutboxState::Unknown && !again {
+                return show(problem_text(item.state, None, name).unwrap_or_default(), true);
+            }
+            let outcome = invoke::<SendOutcome>("send_draft", Id { id: item.id }).await;
+            state.refresh_outbox();
             match outcome {
                 // "Sent" is said only for a message the provider confirmed with an id.
                 Ok(Ok(item)) if item.state == OutboxState::Sent => {
@@ -319,10 +335,10 @@ fn Sheet(state: State, seed: Seed) -> impl IntoView {
                 text: "This message may already have been delivered.".into(),
                 yes: "Send again",
                 danger: false,
-                then: deliver,
+                then: Callback::new(move |()| deliver.run(true)),
             }));
         } else {
-            deliver.run(());
+            deliver.run(false);
         }
     };
 

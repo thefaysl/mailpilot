@@ -36,6 +36,10 @@ Electron, React, TypeScript, Vite, Tailwind, shadcn/ui, Lucide, Zustand, Zod, SQ
 ## Workflow
 Inspect repo/docs first. Implement one milestone at a time. State plan before edits. Run lint, typecheck, tests and build. Add failure-path tests. Update docs. Report exact commands/results and manual setup. Never invent test results.
 
+## Rust rewrite (since 2026-12-10)
+New work goes into `rust/` (Tauri 2 + Leptos); follow `docs/RUST.md`. The rules above apply to it unchanged. The
+Electron app in `src/` stays the daily app until the Rust app reaches parity.
+
 ## Order
 Follow `docs/PLAN.md` (supersedes the old 8-milestone order): Day 0 → P1 skeleton + packaging proof →
 P2a Gmail sign-in → P2b Gmail read → P4a Gmail actions → P3a unified inbox (Gmail) → P3b domain mail via OpenInbox + shared contract → P3c UI kit → P4b compose/send →

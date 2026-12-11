@@ -1,21 +1,23 @@
-# Harbor Mail — Mac-first Email Client
+# Harbor Mail
 
-A local-first desktop email client that consolidates multiple real email accounts into one unified inbox. Shown as
-**Harbor Mail** since 2026-11-15; the internal name stays **MailPilot** (Keychain key, data folder, code identifiers;
-see `CLAUDE.md`). Build order and status: `docs/PLAN.md`.
+A local-first macOS mail client with one inbox for Gmail and domain mail (OpenInbox). Shown as **Harbor Mail**; the
+internal name stays **MailPilot** (see `CLAUDE.md`). Plan and status: `docs/PLAN.md` and `docs/RUST.md`.
 
-## Approved direction
-- macOS first; design for Windows/Linux portability later.
-- Electron + React + TypeScript + Vite.
-- Local-first SQLite cache; provider servers remain the source of truth.
-- Gmail first, Microsoft Graph second, then IMAP/SMTP for iCloud, Yahoo and custom domains.
-- No AI, OpenRouter, Ollama, summaries, briefings or automation in Phase 1.
+## Layout
+- `rust/core`: providers, Google sign-in and outgoing mail. No Tauri, files or SQLite.
+- `rust/desktop`: the app (Tauri 2), SQLite cache, Keychain.
+- `rust/ui`: the screens (Leptos).
+- `tests/fixtures`: recorded provider answers for the Rust tests.
+- `brand`, `build`: icons and fonts.
 
-## Start on your Mac
-1. Create `~/Projects/mailpilot`.
-2. Extract this ZIP so `CLAUDE.md` is at the project root.
-3. Open Terminal in that folder and run `claude`.
-4. Ask Claude Code to read `CLAUDE.md` and every file in `docs/`.
-5. Start with the first prompt in `docs/08-claude-code-build-prompts.md`.
-
-This pack is a blueprint, not a finished app. Provider OAuth registration and implementation are still required. Never paste real tokens or passwords into prompts or source files.
+## Commands
+```bash
+cd rust && cargo test
+```
+```bash
+pnpm install && pnpm lint && pnpm test:rust-ui
+```
+```bash
+cd rust/desktop && cargo tauri build
+```
+A build needs `MAILPILOT_GOOGLE_CLIENT_ID` and `MAILPILOT_GOOGLE_CLIENT_SECRET` in `.env.local` for Gmail sign-in.

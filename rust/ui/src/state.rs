@@ -149,19 +149,6 @@ pub struct State {
 /// Account colours in connection order. The first ones stay clear of the default accent.
 const FLAGS: [&str; 10] = ["c2", "c3", "c4", "c8", "c5", "c6", "c9", "c10", "c7", "c1"];
 
-/// A chosen accent must not look like an account colour, so the close ones are left out.
-fn too_close(accent: &str) -> &'static [&'static str] {
-    match accent {
-        "blue" => &["c8", "c10"],
-        "indigo" | "violet" => &["c3", "c6"],
-        "rose" => &["c4", "c6"],
-        "orange" => &["c2", "c9"],
-        "green" => &["c5", "c7"],
-        "graphite" => &["c10"],
-        _ => &["c1"],
-    }
-}
-
 impl State {
     pub fn new() -> Self {
         State {
@@ -238,23 +225,10 @@ impl State {
         self.accounts.with(|a| a.as_ref().and_then(|a| a.iter().find(|a| a.id == id).cloned()))
     }
 
+    /// An account keeps its colour, whatever accent is chosen: it is how the account is recognised.
     pub fn flag(&self, account_id: &str) -> &'static str {
         let at = self.accounts.with(|a| a.as_ref().and_then(|a| a.iter().position(|a| a.id == account_id)));
-        let hidden = self.accent.with(|a| too_close(a));
-        let count = self.accounts.with(|a| a.as_ref().map_or(0, Vec::len));
-        // Every account keeps its own colour. Only one that looks like the accent moves to a spare colour.
-        let at = at.unwrap_or(0) % FLAGS.len();
-        if !hidden.contains(&FLAGS[at]) {
-            return FLAGS[at];
-        }
-        let before = FLAGS[..at].iter().filter(|f| hidden.contains(f)).count();
-        FLAGS
-            .iter()
-            .skip(count)
-            .filter(|f| !hidden.contains(f))
-            .nth(before)
-            .copied()
-            .unwrap_or(FLAGS[at])
+        FLAGS[at.unwrap_or(0) % FLAGS.len()]
     }
 
     /// The part of an address before the @, for compact rows.

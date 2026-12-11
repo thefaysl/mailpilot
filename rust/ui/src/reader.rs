@@ -133,9 +133,10 @@ fn Passage(state: State) -> impl IntoView {
         <div role="status">
             {move || {
                 let action = state.acting.get()?;
-                let provider = state.opened.with(|o| match o { Some(Ok(o)) => Some(o.provider.name()), _ => None })?;
+                let (provider, account) = state.opened.with(|o| match o { Some(Ok(o)) => Some((o.provider.name(), o.message.account_id.clone())), _ => None })?;
+                let colour = format!("var(--a{})", &state.flag(&account)[1..]);
                 Some(view! {
-                    <div class="passage">
+                    <div class="passage" style=("--who", colour)>
                         <strong>{doing(action)}</strong>
                         <span class="port"></span><span class="origin">"This Mac"</span><span class="leg"></span><span class="port far"></span>
                         <span>{format!("Waiting for {provider}…")}</span>
@@ -146,14 +147,109 @@ fn Passage(state: State) -> impl IntoView {
     }
 }
 
+/// How many characters all the names of one message share at the start. Zero when too few to matter.
+fn shared_start(names: &[&str]) -> usize {
+    let Some((first, others)) = names.split_first() else { return 0 };
+    if others.is_empty() {
+        return 0;
+    }
+    let shared = others
+        .iter()
+        .map(|n| first.chars().zip(n.chars()).take_while(|(a, b)| a == b).count())
+        .min()
+        .unwrap_or(0);
+    if shared > 8 { shared } else { 0 }
+}
+
+/// A file name in two parts: the start, which may be cut short, and the end, which always shows. A start that every file
+/// of the message has is dropped, so the part that tells them apart is seen first.
+fn split_name(name: &str, shared: usize) -> (String, String) {
+    let chars: Vec<char> = name.chars().collect();
+    if shared > 0 && shared < chars.len() {
+        let dot = chars
+            .iter()
+            .rposition(|c| *c == '.')
+            .filter(|d| *d > shared && chars.len() - d <= 8)
+            .unwrap_or(chars.len());
+        // The first letters say what kind of file it is; then comes what differs.
+        let start: String = chars[..6].iter().collect();
+        return (
+            format!("{start}…{}", chars[shared..dot].iter().collect::<String>()),
+            chars[dot..].iter().collect(),
+        );
+    }
+    let cut = chars.len().saturating_sub(10);
+    (chars[..cut].iter().collect(), chars[cut..].iter().collect())
+}
+
+/// Recipients of a header: split at commas that are not inside a quoted name.
+fn recipients(header: &str) -> Vec<String> {
+    let (mut out, mut one, mut quoted) = (Vec::new(), String::new(), false);
+    for c in header.chars() {
+        match c {
+            '"' => quoted = !quoted,
+            ',' if !quoted => {
+                out.push(std::mem::take(&mut one));
+                continue;
+            }
+            _ => {}
+        }
+        one.push(c);
+    }
+    out.push(one);
+    out.into_iter().map(|r| r.trim().to_string()).filter(|r| !r.is_empty()).collect()
+}
+
+/// "to …" on one line; more than two people open on request.
+fn people(word: &'static str, header: String) -> Option<impl IntoView> {
+    let all = recipients(&header);
+    (!all.is_empty()).then(|| {
+        if all.len() <= 2 {
+            view! { <p class="to people" title=header.clone()>{format!("{word} {header}")}</p> }.into_any()
+        } else {
+            let first = sender(&all[0]);
+            view! {
+                <details class="to more-people">
+                    <summary>{format!("{word} {first} and {} others", all.len() - 1)}</summary>
+                    <p>{header}</p>
+                </details>
+            }
+            .into_any()
+        }
+    })
+}
+
 /// Nothing open: what is waiting in each account.
 #[component]
 fn Overview(state: State) -> impl IntoView {
+    let none = move || state.accounts.with(|a| a.as_ref().is_some_and(Vec::is_empty));
+    // "Empty" is a claim: only for a folder that has loaded, with no sync or search still on its way.
+    let empty = move || state.search.with(Option::is_none) && !state.syncing.get() && state.messages.with(|m| m.as_ref().is_some_and(Vec::is_empty));
+    let loading = move || state.syncing.get() && state.messages.with(|m| m.as_ref().is_none_or(Vec::is_empty));
+    let rows = move || {
+        let needle = state.query.get().trim().to_lowercase();
+        let searching = state.search.with(Option::is_some);
+        state.messages.with(|m| {
+            m.as_ref().is_some_and(|m| {
+                m.iter()
+                    .any(|m| searching || needle.is_empty() || format!("{} {} {}", m.from, m.subject, m.snippet).to_lowercase().contains(&needle))
+            })
+        })
+    };
     view! {
         <div class="empty">
-            <strong>"Select a message"</strong>
-            <span>"J and K move through the list."</span>
-            <ul class="berths" aria-label="Unread in each account">
+            {move || if none() {
+                view! {
+                    <strong class="serif welcome">"Welcome to Harbor Mail"</strong>
+                    <span>"Connect Gmail or your domain mail. Your mail stays with your provider, and your sign-in stays in the Keychain."</span>
+                    <button type="button" class="primary" style:margin-top="10px" on:click=move |_| state.sheet.set(Some(crate::state::Sheet::Accounts))>"Connect an account"</button>
+                }.into_any()
+            } else if empty() {
+                view! { <strong>"Nothing to read here"</strong> }.into_any()
+            } else {
+                view! { <strong>"Select a message"</strong>{rows().then(|| view! { <span>"J and K move through the list."</span> })} }.into_any()
+            }}
+            <ul class="berths" class:hidden=loading aria-label="Unread in each account">
                 {move || {
                     state
                         .accounts
@@ -211,7 +307,13 @@ pub fn Reader(state: State) -> impl IntoView {
             {move || match (state.selected.get(), state.opened.get().map(|r| r.map(|_| ()))) {
                 (None, _) => Some(view! { <Overview state=state /> }.into_any()),
                 (Some(_), None) => Some(view! { <p class="note" role="status">"Loading message…"</p> }.into_any()),
-                (Some(_), Some(Err(f))) => Some(view! { <p class="note" role="alert">{open_error(f)}</p> }.into_any()),
+                (Some(key), Some(Err(f))) => Some(view! {
+                    <div class="empty" role="alert">
+                        <strong>"This message did not open"</strong>
+                        <span>{open_error(f)}</span>
+                        <button type="button" class="secondary" style:margin-top="10px" on:click=move |_| state.open(key.clone())>"Open again"</button>
+                    </div>
+                }.into_any()),
                 _ => None,
             }}
             {move || {
@@ -221,25 +323,37 @@ pub fn Reader(state: State) -> impl IntoView {
                     view! {
                         <header class="head">
                             {move || state.action_error.get().map(|f| view! { <p class="error" role="alert">{action_error(f)}</p> })}
-                            <h2 class="serif">{if subject.is_empty() { "(no subject)".to_string() } else { subject.clone() }}</h2>
+                            <h2 class="serif" title=subject.clone()>{if subject.is_empty() { "(no subject)".to_string() } else { subject.clone() }}</h2>
                             <div class="meta">
                                 <span class=format!("flag {flag}") aria-hidden="true"></span>
                                 <div>
-                                    <p class="who"><b>{sender(&from)}</b>" "<span class="to">{address}</span></p>
-                                    {(!to.is_empty()).then(|| view! { <p class="to people" title=to.clone()>"to "{to.clone()}</p> })}
-                                    {(!cc.is_empty()).then(|| view! { <p class="to people" title=cc.clone()>"cc "{cc.clone()}</p> })}
+                                    <p class="who"><b>{sender(&from)}</b></p>
                                     <p class="to">"in "<b data-testid="reader-account">{email}</b>{format!(" · {provider}")}</p>
+                                    {address.map(|a| view! { <p class="to address">{a}</p> })}
+                                    {people("to", to.clone())}
+                                    {people("cc", cc.clone())}
                                 </div>
                                 <time class="num">{format!("{}, {}", day_name(when), clock(when))}</time>
                             </div>
-                            {(!files.is_empty()).then(|| view! {
-                                <ul class="files" aria-label="Attachments">
+                        </header>
+                        {(!files.is_empty()).then(|| {
+                                let count = files.len();
+                                let total = size(files.iter().map(|a| a.size).sum());
+                                let shared = shared_start(&files.iter().map(|a| a.filename.as_str()).collect::<Vec<_>>());
+                                // Many files would push the message off the screen: two show until asked.
+                                let all = RwSignal::new(count <= 2);
+                                view! {
+                                <div class="strip">
+                                <p class="attached">{if count == 1 { "1 attachment".to_string() } else { format!("{count} attachments") }}<span class="num">{total}</span>
+                                    {(count > 2).then(|| view! { <button type="button" class="more-files" aria-expanded=move || all.get().to_string() on:click=move |_| all.update(|a| *a = !*a)>{move || if all.get() { "Show less".to_string() } else { format!("Show all {count}") }}</button> })}
+                                </p>
+                                <ul class="files" class:few=move || !all.get() aria-label="Attachments">
                                     {files.into_iter().map(|a| {
                                         let (account_id, message_id, attachment_id) = (account.clone(), message.clone(), a.id.clone());
                                         view! {
                                             <li>
                                                 // The name is the sender's: shown as text only. The file is never opened.
-                                                <button type="button" class="file" title="Save to Downloads" disabled=move || saving.get() on:click=move |_| {
+                                                <button type="button" class="file" title=format!("Save {} to Downloads", a.filename) disabled=move || saving.get() on:click=move |_| {
                                                     let args = Save { account_id: account_id.clone(), message_id: message_id.clone(), attachment_id: attachment_id.clone() };
                                                     saving.set(true);
                                                     spawn_local(async move {
@@ -252,7 +366,8 @@ pub fn Reader(state: State) -> impl IntoView {
                                                     });
                                                 }>
                                                     <Icon d=icons::CLIP />
-                                                    <span class="name">{a.filename.clone()}</span>
+                                                    <span class="name">{split_name(&a.filename, shared).0}</span>
+                                                    <span class="end">{split_name(&a.filename, shared).1}</span>
                                                     <small class="num">{size(a.size)}</small>
                                                     <Icon d=icons::DOWNLOAD />
                                                 </button>
@@ -260,8 +375,8 @@ pub fn Reader(state: State) -> impl IntoView {
                                         }
                                     }).collect_view()}
                                 </ul>
-                            })}
-                        </header>
+                                </div>
+                            }})}
                     }
                 })
             }}

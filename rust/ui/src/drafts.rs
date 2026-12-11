@@ -49,7 +49,7 @@ pub fn Drafts(state: State) -> impl IntoView {
                                                 }}
                                             </span>
                                             <small>{if o.to.is_empty() { "No recipient yet".to_string() } else { format!("To {}", o.to) }}{from}</small>
-                                            {problem.map(|p| view! { <small>{p}</small> })}
+                                            {problem.map(|p| view! { <small>{p}</small><span class="reopen">"Open to try again"</span> })}
                                         </button>
                                         <button type="button" class="tool" disabled=!editable aria-label=format!("Delete draft {subject}") title="Delete" on:click=move |_| {
                                             let id = id.clone();
@@ -57,7 +57,7 @@ pub fn Drafts(state: State) -> impl IntoView {
                                                 delete(id);
                                             } else {
                                                 let then = Callback::new(move |()| delete(id.clone()));
-                                                state.question.set(Some(Question { title: "Delete this message?".into(), text: "It was not confirmed as sent.".into(), yes: "Delete", then }));
+                                                state.question.set(Some(Question { title: "Delete this message?".into(), text: "It was not confirmed as sent.".into(), yes: "Delete", danger: true, then }));
                                             }
                                         }>
                                             <Icon d=icons::TRASH />

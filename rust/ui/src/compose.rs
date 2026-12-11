@@ -318,6 +318,7 @@ fn Sheet(state: State, seed: Seed) -> impl IntoView {
                 title: "Send again?".into(),
                 text: "This message may already have been delivered.".into(),
                 yes: "Send again",
+                danger: false,
                 then: deliver,
             }));
         } else {
@@ -385,7 +386,6 @@ fn Sheet(state: State, seed: Seed) -> impl IntoView {
                             saved.get().into_any()
                         }}
                     </span>
-                    <button type="button" class="secondary" on:click=move |_| close() disabled=move || sending.get()>"Close"</button>
                     // After a send with no answer, looking in Sent comes first and sending again second.
                     <button type="submit" class=move || if problem.get().is_some_and(|p| p.1) { "secondary" } else { "primary" } disabled=move || sending.get() || form.account.get().is_empty() title="Send (⌘Enter)">
                         <Icon d=icons::SEND />
@@ -400,7 +400,7 @@ fn Sheet(state: State, seed: Seed) -> impl IntoView {
                         }>"Check Sent"</button>
                     })}
                 </div>
-                <p class="hint">"Plain text. Attachments cannot be added yet. It shows as sent only after the provider confirms."</p>
+                <p class="hint">"Plain text, no attachments yet. Your draft is saved as you type; Esc closes."</p>
             </form>
         </Dialog>
     }

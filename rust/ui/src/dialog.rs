@@ -47,6 +47,9 @@ pub fn Dialog(
     /// Where focus starts: a selector inside the sheet. Default: the first control after the close button.
     #[prop(optional)]
     start: Option<&'static str>,
+    /// Drawn over another sheet, which is hidden meanwhile.
+    #[prop(optional)]
+    over: bool,
     children: Children,
 ) -> impl IntoView {
     let sheet = NodeRef::<leptos::html::Div>::new();
@@ -67,14 +70,32 @@ pub fn Dialog(
             }
         });
     });
+    // A control that disables or removes itself (Send, Delete) leaves focus on the page, outside the sheet. The top
+    // sheet still answers Escape then.
+    let outside = window_event_listener(leptos::ev::keydown, move |ev| {
+        let lost = active().is_none_or(|a| a.tag_name() == "BODY");
+        let top = web_sys::window()
+            .and_then(|w| w.document())
+            .and_then(|d| d.query_selector_all(".sheet").ok())
+            .and_then(|all| all.item(all.length().checked_sub(1)?));
+        let mine = sheet.get_untracked().zip(top).is_some_and(|(sheet, top)| {
+            let node: &web_sys::Node = sheet.as_ref();
+            node.is_same_node(Some(&top))
+        });
+        if ev.key() == "Escape" && lost && mine {
+            ev.stop_immediate_propagation();
+            on_close();
+        }
+    });
     on_cleanup(move || {
+        outside.remove();
         if let Some(Some(element)) = before.try_get_value() {
             let _ = element.focus();
         }
     });
     let label = title.clone();
     view! {
-        <div class="veil" on:mousedown=move |_| on_close()>
+        <div class="veil" class:over=over on:mousedown=move |_| on_close()>
             <div
                 class="sheet"
                 class:wide=wide
@@ -109,6 +130,8 @@ pub struct Question {
     pub title: String,
     pub text: String,
     pub yes: &'static str,
+    /// The yes removes something: it is drawn as a warning, not as the usual action.
+    pub danger: bool,
     pub then: Callback<()>,
 }
 
@@ -118,12 +141,12 @@ pub fn Confirm(state: State) -> impl IntoView {
         state.question.get().map(|q| {
             let close = move || state.question.set(None);
             view! {
-                <Dialog title=q.title on_close=close start="[data-cancel]">
+                <Dialog title=q.title on_close=close start="[data-cancel]" over=true>
                     <div class="pad">
                         <p>{q.text}</p>
                         <div class="actions">
                             <button type="button" class="secondary" data-cancel on:click=move |_| close()>"Cancel"</button>
-                            <button type="button" class="primary" on:click=move |_| {
+                            <button type="button" class="primary" class:danger=q.danger on:click=move |_| {
                                 close();
                                 q.then.run(());
                             }>{q.yes}</button>

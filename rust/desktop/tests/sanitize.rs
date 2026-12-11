@@ -285,7 +285,19 @@ fn the_body_page_blocks_scripts_and_network_and_escapes_plain_text() {
 }
 
 #[test]
-fn only_plain_text_follows_the_dark_theme_a_senders_design_stays_on_white() {
+fn mail_without_a_design_follows_the_dark_theme_a_senders_design_stays_on_white() {
     assert!(message::document(None, Some("hello")).contains("prefers-color-scheme:dark"));
-    assert!(!message::document(Some("<p>hello</p>"), None).contains("prefers-color-scheme"));
+    assert!(message::document(Some("<p>hello <a href=\"https://example.com\">there</a></p>"), None).contains("prefers-color-scheme:dark"));
+    for designed in [
+        r#"<p style="color:#000">x</p>"#,
+        r#"<div style="BACKGROUND-COLOR: white">x</div>"#,
+        r##"<font color="#111">x</font>"##,
+        "<table><tr><td>x</td></tr></table>",
+    ] {
+        assert!(!message::document(Some(designed), None).contains("prefers-color-scheme"), "{designed}");
+    }
+    // Without a design the pane's colour shows through, in light too, so a chosen background covers the message.
+    assert!(message::document(None, Some("hello")).contains("body{background:transparent}@media"));
+    // A fixed-width table must fit a narrow reader.
+    assert!(message::document(Some("<table width=\"640\"></table>"), None).contains("table{max-width:100%!important"));
 }

@@ -89,6 +89,7 @@ fn Row(state: State, key: Key) -> impl IntoView {
         message.get().map(|m| {
             let (current, pick) = (current.clone(), pick.clone());
             let flag = state.flag(&account);
+            let waiting = current.clone();
             // The account name only matters where several accounts share the list.
             let name = (state.view.get().account.is_none() || state.search.get().is_some()).then(|| state.short_name(&account));
             view! {
@@ -108,13 +109,20 @@ fn Row(state: State, key: Key) -> impl IntoView {
                     <span class="what">
                         <span class="line">
                             <span class="from">{sender(&m.from)}</span>
+                            {name.map(|n| view! { <span class="acct">{n}</span> })}
                             {m.unread.then(|| view! { <span class="sr">"unread"</span> })}
                             {m.starred.then(|| view! { <svg class="icon star" viewBox="0 0 24 24" aria-hidden="true" inner_html=icons::STAR></svg><span class="sr">"starred"</span> })}
                         </span>
                         <span class="subject">{if m.subject.is_empty() { "(no subject)".to_string() } else { m.subject.clone() }}</span>
-                        <span class="line">
-                            <span class="preview">{m.snippet.clone()}</span>
-                            {name.map(|n| view! { <span class="acct">{n}</span> })}
+                        <span class="line peek">
+                            <span class="preview">{
+                                let (key, snippet) = (waiting.clone(), m.snippet.clone());
+                                move || if state.acting.get().is_some() && state.selected.get().as_ref() == Some(&key) {
+                                    "Waiting…".to_string()
+                                } else {
+                                    snippet.clone()
+                                }
+                            }</span>
                         </span>
                     </span>
                 </button>
@@ -139,16 +147,25 @@ fn Searched(state: State) -> impl IntoView {
     move || {
         let search = state.search.get()?;
         let count = state.messages.with(|m| m.as_ref().map_or(0, Vec::len));
+        let words = &search.query;
         let said = match (search.pending, count) {
             (1.., _) => "Searching your accounts…".to_string(),
-            (_, 0) => "No mail matches.".to_string(),
-            (_, 1) => "1 match".to_string(),
-            (_, n) => format!("{n} matches"),
+            (_, 0) => String::new(),
+            (_, n) => format!(
+                "{n} {}{} for “{words}”",
+                if n == 1 { "match" } else { "matches" },
+                if search.more.is_empty() { "" } else { " so far" }
+            ),
         };
         Some(view! {
             <p class="searched" role="status">
                 {said}
-                {search.failed.iter().map(|(account, failure)| view! { <span class="each">{format!("{}: {}", state.short_name(account), unsearched(*failure))}</span> }).collect_view()}
+                {(!search.failed.is_empty()).then(|| view! {
+                    <span class="unsearched">
+                        <Icon d=icons::WARNING />
+                        <span>{search.failed.iter().map(|(account, failure)| view! { <span class="each">{format!("{}: {}", state.short_name(account), unsearched(*failure))}</span> }).collect_view()}</span>
+                    </span>
+                })}
             </p>
         })
     }
@@ -175,6 +192,7 @@ fn Banner(state: State) -> impl IntoView {
             .collect();
         let first = bad.first()?.clone();
         let expired = bad.iter().any(|s| s.state == SyncState::AuthExpired);
+        let retry = bad.iter().any(|s| s.state != SyncState::AuthExpired);
         let title = match bad.len() {
             1 => state.account(&first.account_id).map(|a| a.email).unwrap_or_default(),
             n => format!("{n} accounts are not syncing"),
@@ -193,6 +211,7 @@ fn Banner(state: State) -> impl IntoView {
                 <Icon d=icons::WARNING />
                 <p><strong title=title.clone()>{title.clone()}</strong>{text}</p>
                 {expired.then(|| view! { <button type="button" on:click=move |_| state.sheet.set(Some(Sheet::Accounts))>"Reconnect…"</button> })}
+                {retry.then(|| view! { <button type="button" on:click=move |_| state.sync()>"Sync again"</button> })}
             </div>
         })
     }
@@ -202,7 +221,7 @@ fn Banner(state: State) -> impl IntoView {
 pub fn List(state: State) -> impl IntoView {
     let title = move || {
         if state.search.with(Option::is_some) {
-            return "Search".into();
+            return "Search results".into();
         }
         let view = state.view.get();
         let folder = match view.label.as_str() {
@@ -251,17 +270,18 @@ pub fn List(state: State) -> impl IntoView {
             entries(&found)
         })
     });
+    let none = move || state.accounts.with(|a| a.as_ref().is_some_and(Vec::is_empty));
     view! {
         <section class="list" aria-label="Messages" id="messages" tabindex="-1">
             <header>
                 <div class="title" data-tauri-drag-region>
                     <h1>{title}</h1>
-                    <button type="button" class="tool" class:spin=move || state.syncing.get() disabled=move || state.syncing.get() on:click=move |_| state.sync()>
+                    <button type="button" class="tool" class:hidden=none class:spin=move || state.syncing.get() disabled=move || state.syncing.get() on:click=move |_| state.sync()>
                         <Icon d=icons::SYNC />
                         {move || if state.syncing.get() { "Syncing" } else { "Sync" }}
                     </button>
                 </div>
-                <label class="find">
+                <label class="find" class:hidden=none>
                     <Icon d=icons::SEARCH />
                     <span class="sr">"Filter this list, or press Enter to search all mail"</span>
                     <input id="find" type="search" placeholder="Filter, or Enter to search" autocomplete="off" spellcheck="false" maxlength="200" bind:value=state.query
@@ -280,17 +300,23 @@ pub fn List(state: State) -> impl IntoView {
                     <kbd aria-hidden="true">"/"</kbd>
                 </label>
                 <Searched state=state />
-                <div class="filters" role="group" aria-label="Filters" class:hidden=move || state.search.with(Option::is_some)>
+                <div class="filters" role="group" aria-label="Filters" class:hidden=move || state.search.with(Option::is_some) || none()>
                     {tab(Filter::All, "All")}
                     {tab(Filter::Unread, "Unread")}
                     {tab(Filter::Starred, "Starred")}
                 </div>
             </header>
             <div class="scroll">
-                <Banner state=state />
+                {move || state.search.with(Option::is_none).then(|| view! { <Banner state=state /> })}
                 {move || {
-                    if state.search.with(Option::is_some) {
-                        return None;
+                    if let Some(search) = state.search.get() {
+                        let nothing = search.pending == 0 && state.messages.with(|m| m.as_ref().is_some_and(Vec::is_empty));
+                        return nothing.then(|| view! {
+                            <div class="empty">
+                                <strong>"No mail matches."</strong>
+                                <span>{format!("Nothing found for “{}”. Try fewer or other words.", search.query)}</span>
+                            </div>
+                        }.into_any());
                     }
                     let accounts = state.accounts.get();
                     let messages = state.messages.with(|m| m.as_ref().map(Vec::len));
@@ -300,8 +326,7 @@ pub fn List(state: State) -> impl IntoView {
                         (Some(0), _) => Some(view! {
                             <div class="empty">
                                 <strong>"No accounts yet"</strong>
-                                <span>"Connect Gmail or your domain mail to see it here."</span>
-                                <button type="button" class="primary" style:margin-top="10px" on:click=move |_| state.sheet.set(Some(Sheet::Accounts))>"Connect an account"</button>
+                                <span>"Your mail will be listed here."</span>
                             </div>
                         }.into_any()),
                         (None, _) | (_, None) => Some(view! {

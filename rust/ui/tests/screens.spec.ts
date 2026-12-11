@@ -117,7 +117,7 @@ test('Disconnect asks first, then removes only that account', async ({ page }) =
   const accounts = page.getByRole('dialog', { name: 'Accounts' })
   await accounts.getByRole('button', { name: 'Disconnect work@example.com' }).click()
   const question = page.getByRole('dialog', { name: 'Disconnect work@example.com?' })
-  await expect(question).toContainText('the old app keeps working')
+  await expect(question).toContainText('your drafts stay')
   await question.getByRole('button', { name: 'Cancel' }).click()
   await expect(accounts.getByRole('button', { name: 'Disconnect work@example.com' })).toBeVisible()
   await accounts.getByRole('button', { name: 'Disconnect work@example.com' }).click()
@@ -221,7 +221,7 @@ test('the window itself never scrolls, whatever the list holds', async ({ page }
   expect(await page.evaluate(() => document.scrollingElement!.scrollHeight - innerHeight)).toBe(0)
 })
 
-test('a changed accent moves only the account colour that looks like it', async ({ page }) => {
+test('a changed accent moves no account colour: the colour is how an account is known', async ({ page }) => {
   const colours = async () => {
     const names = page.getByRole('navigation').getByRole('button', { name: /@example\.com/ })
     await expect(names.first()).toBeVisible()
@@ -230,8 +230,7 @@ test('a changed accent moves only the account colour that looks like it', async 
   await start(page)
   const before = await colours()
   await start(page, '?accent=violet')
-  const after = await colours()
-  expect(after.filter((c, i) => c !== before[i])).toHaveLength(1)
+  expect(await colours()).toEqual(before)
 })
 
 test('in the command box an account is marked by a thin stripe', async ({ page }) => {
@@ -250,7 +249,7 @@ async function search(page: Page, words: string) {
 test('Enter searches all mail: saved matches first, then older mail from the server, which opens', async ({ page }) => {
   await start(page, '?hold=search_account')
   await search(page, 'elm')
-  await expect(title(page)).toHaveText('Search')
+  await expect(title(page)).toHaveText('Search results')
   await expect(rows(page)).toHaveCount(1)
   await expect(page.getByText('Searching your accounts…')).toBeVisible()
   await start(page)
@@ -349,7 +348,7 @@ test('Show more results fetches the next page of an account until there is none'
   await start(page, '?page_size=1')
   await search(page, 'elm')
   // The saved quote and, as the first server page of that account, the same quote.
-  await expect(page.getByText('1 match', { exact: true })).toBeVisible()
+  await expect(page.getByText(/^1 match( so far)? for/)).toBeVisible()
   const more = page.getByRole('button', { name: 'Show more results' })
   await more.click()
   await expect(rows(page)).toHaveCount(2)
@@ -362,6 +361,195 @@ test('a new search drops the pages of the old one', async ({ page }) => {
   await search(page, 'elm')
   await expect(page.getByRole('button', { name: 'Show more results' })).toBeVisible()
   await search(page, 'parcel')
-  await expect(page.getByText('1 match', { exact: true })).toBeVisible()
+  await expect(page.getByText(/^1 match( so far)? for/)).toBeVisible()
   await expect(page.getByRole('button', { name: 'Show more results' })).toHaveCount(0)
+})
+
+// What a real mailbox does to the layout (design audit, 2026-12-11).
+const small = { width: 900, height: 560 }
+
+test('a long subject, many people and many files still leave room for the message', async ({ page }) => {
+  await page.setViewportSize(small)
+  await start(page, '?scenario=heavy')
+  await rows(page).nth(1).click()
+  const frame = page.locator('.body iframe')
+  await expect(frame).toBeVisible()
+  expect((await frame.boundingBox())!.height).toBeGreaterThan(200)
+  // Which account the message is in is never scrolled out of sight.
+  await expect(page.getByTestId('reader-account')).toBeInViewport()
+  await expect(page.getByText(/and 8 others/)).toBeVisible()
+  await expect(page.getByText('5 attachments')).toBeVisible()
+const files = page.getByRole('list', { name: 'Attachments' }).getByRole('listitem')
+  // Seen without scrolling anything, in the smallest window.
+  await expect(files.nth(1)).toBeInViewport()
+  // The names differ only in the middle: what differs must be what shows.
+  await expect(files.nth(0)).toContainText('Steuer…1_Kopie')
+  await expect(files.nth(1)).toContainText('Steuer…2_Kopie')
+  await expect(files.nth(2)).toBeHidden()
+  await page.getByRole('button', { name: 'Show all 5' }).click()
+  await expect(files.nth(4)).toBeAttached()
+  await expect(files.nth(2)).toBeVisible()
+})
+
+test('with no account the screen shows only how to start', async ({ page }) => {
+  await page.goto('/?scenario=none')
+  await expect(page.getByText('Welcome to Harbor Mail')).toBeVisible()
+  await expect(page.getByRole('button', { name: 'New message' })).toBeHidden()
+  await expect(page.getByRole('searchbox')).toBeHidden()
+  await expect(page.getByRole('button', { name: 'Sync' })).toBeHidden()
+  await expect(page.getByText('J and K')).toHaveCount(0)
+})
+
+test('adding a domain account shows the whole form in the smallest window', async ({ page }) => {
+  await page.setViewportSize(small)
+  await start(page)
+  await page.getByRole('navigation').getByRole('button', { name: 'Accounts', exact: true }).click()
+  await page.getByRole('button', { name: 'Add OpenInbox account' }).click()
+  await expect(page.getByRole('button', { name: 'Sign in' })).toBeInViewport()
+  await expect(page.getByLabel('Server')).toHaveValue('')
+})
+
+test('a message that did not open can be asked for again', async ({ page }) => {
+  await start(page, '?scenario=offline')
+  await open(page, 'Delivery window confirmed')
+  await expect(page.getByRole('alert')).toContainText('did not open')
+  await expect(page.getByRole('button', { name: 'Open again' })).toBeVisible()
+})
+
+test('Escape closes the sheet after the pressed button disabled itself', async ({ page }) => {
+  await start(page, '?send=failed')
+  const sheet = await write(page)
+  await sheet.getByRole('button', { name: 'Send' }).click()
+  await expect(sheet.getByRole('alert')).toContainText('Nothing was sent')
+  await page.keyboard.press('Escape')
+  await expect(sheet).toHaveCount(0)
+})
+
+test('while the first sync runs, nothing is called empty or read', async ({ page }) => {
+  await page.goto('/?scenario=empty&hold=sync_mail')
+  await expect(page.getByRole('status', { name: 'Loading messages' })).toBeVisible()
+  await expect(page.getByText('Nothing to read here')).toHaveCount(0)
+  await expect(page.getByRole('list', { name: 'Unread in each account' })).toBeHidden()
+})
+
+test('a question over a sheet gives focus back to the sheet', async ({ page }) => {
+  await start(page)
+  await page.getByRole('navigation').getByRole('button', { name: 'Accounts', exact: true }).click()
+  await page.waitForTimeout(800)
+  const ask = page.getByRole('button', { name: 'Disconnect work@example.com' })
+  await ask.click()
+  await page.getByRole('dialog', { name: 'Disconnect work@example.com?' }).getByRole('button', { name: 'Cancel' }).click()
+  await expect(ask).toBeFocused()
+})
+
+test('the keys are not offered when the list shows no row', async ({ page }) => {
+  await start(page)
+  await expect(page.getByText('J and K move through the list.')).toBeVisible()
+  await page.getByRole('searchbox').fill('zzzz')
+  await expect(page.getByText('J and K move through the list.')).toHaveCount(0)
+})
+
+test('an account that is named as offline is marked in the sidebar too', async ({ page }) => {
+  await start(page, '?search=failed')
+  const work = page.getByRole('navigation').getByRole('button', { name: /work@example\.com/ })
+  await expect(work).not.toContainText('Needs attention')
+  await search(page, 'elm')
+  await expect(work).toContainText('Needs attention')
+})
+
+// Backgrounds, dark shades, gradients and glass (owner, 2026-12-11).
+const BACKGROUNDS = ['default', 'paper', 'sand', 'slate', 'sage', 'plum', 'sky', 'mint', 'rose', 'peach', 'honey', 'stone']
+const GRADIENTS = ['none', 'dawn', 'ocean', 'forest', 'dusk', 'sunset', 'aurora', 'berry', 'lagoon']
+const ACCENT_IDS = ['harbor', 'blue', 'indigo', 'violet', 'rose', 'orange', 'green', 'graphite', 'red', 'amber', 'olive', 'cyan', 'magenta', 'brown']
+
+test('every background, shade and accent keeps text readable (4.5 : 1)', async ({ page }) => {
+  await start(page)
+  const low = await page.evaluate(
+    ([backgrounds, accents, gradients]) => {
+      const root = document.documentElement
+      const paint = document.createElement('canvas').getContext('2d', { willReadFrequently: true })!
+      const rgba = (css: string) => {
+        paint.clearRect(0, 0, 1, 1)
+        paint.fillStyle = css
+        paint.fillRect(0, 0, 1, 1)
+        return Array.from(paint.getImageData(0, 0, 1, 1).data)
+      }
+      const light = ([r, g, b]: number[]) => {
+        const f = (v: number) => ((v /= 255) <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4)
+        return 0.2126 * f(r) + 0.7152 * f(g) + 0.0722 * f(b)
+      }
+      const ratio = (a: number[], b: number[]) => (Math.max(light(a), light(b)) + 0.05) / (Math.min(light(a), light(b)) + 0.05)
+      const over = (top: number[], under: number[]) => under.slice(0, 3).map((u, i) => (top[i] * top[3] + u * (255 - top[3])) / 255)
+      const low: string[] = []
+      for (const shade of ['light', 'grey', 'black']) {
+        root.classList.toggle('dark', shade !== 'light')
+        root.dataset.shade = shade === 'black' ? 'black' : 'grey'
+        for (const bg of backgrounds) {
+          root.dataset.bg = bg
+          for (const accent of accents) {
+            root.dataset.accent = accent
+            const v = (name: string) => rgba(getComputedStyle(root).getPropertyValue(name))
+            const grounds = { surface: v('--surface'), panel: v('--panel'), bg: v('--bg') }
+            const check = (what: string, text: number[], ground: number[]) => {
+              const r = ratio(text, ground)
+              if (r < 4.5) low.push(`${shade} ${bg} ${accent}: ${what} ${r.toFixed(2)}`)
+            }
+            for (const [name, ground] of Object.entries(grounds)) {
+              check(`ink-3 on ${name}`, v('--ink-3'), ground)
+              check(`accent on ${name}`, v('--accent'), ground)
+            }
+            check('text on accent', v('--on-accent'), v('--accent'))
+          }
+          // The sidebar's gradient lies over the panel colour: its two ends are the extremes.
+          for (const gradient of gradients) {
+            root.dataset.grad = gradient
+            const style = getComputedStyle(root)
+            for (const end of ['--grad-a', '--grad-b']) {
+              const tint = style.getPropertyValue(end).trim()
+              if (!tint) continue
+              const ground = over(rgba(tint), rgba(style.getPropertyValue('--panel')))
+              // Read from the sidebar itself: it may give its small text a stronger ink than the panes.
+              for (const ink of ['--ink-2', '--ink-3']) {
+                const r = ratio(rgba(getComputedStyle(document.querySelector('.side')!).getPropertyValue(ink)), ground)
+                if (r < 4.5) low.push(`${shade} ${bg} ${gradient}: sidebar ${ink} ${r.toFixed(2)}`)
+              }
+            }
+          }
+        }
+      }
+      return low
+    },
+    [BACKGROUNDS, ACCENT_IDS, GRADIENTS],
+  )
+  expect(low).toEqual([])
+})
+
+const paintOf = (page: Page, selector: string) => page.locator(selector).first().evaluate((e) => getComputedStyle(e).backgroundColor)
+
+test('black is black: panes are #000 and the sidebar lets nothing through', async ({ page }) => {
+  await start(page, '?theme=dark')
+  await expect(page.locator('html')).toHaveAttribute('data-shade', 'black')
+  expect(await paintOf(page, '.list')).toBe('rgb(0, 0, 0)')
+  expect(await paintOf(page, '.reader')).toBe('rgb(0, 0, 0)')
+  await expect(page.locator('html')).toHaveAttribute('data-glass', 'off')
+})
+
+test('Appearance changes background, shade, gradient and glass, and keeps them', async ({ page }) => {
+  await start(page)
+  await page.getByRole('navigation').getByRole('button', { name: 'Appearance' }).click()
+  const sheet = page.getByRole('dialog', { name: 'Appearance' })
+  await sheet.getByRole('radio', { name: 'Sand' }).click()
+  await sheet.getByRole('radio', { name: 'Ocean' }).click()
+  await sheet.getByRole('slider', { name: /Glass/ }).fill('70')
+  const root = page.locator('html')
+  await expect(root).toHaveAttribute('data-bg', 'sand')
+  await expect(root).toHaveAttribute('data-grad', 'ocean')
+  expect(await root.evaluate((e) => e.style.getPropertyValue('--glass'))).toBe('70%')
+  await sheet.getByRole('radio', { name: 'Dark', exact: true }).click()
+  await sheet.getByRole('radio', { name: 'Grey' }).click()
+  await expect(root).toHaveAttribute('data-shade', 'grey')
+  await page.reload()
+  await expect(root).toHaveAttribute('data-bg', 'sand')
+  await expect(root).toHaveAttribute('data-shade', 'grey')
+  await expect(root).toHaveClass(/dark/)
 })

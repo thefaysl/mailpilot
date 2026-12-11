@@ -1,6 +1,7 @@
 //! ⌘K: go to a mailbox, act on the open message, change the look.
 use crate::appearance::ACCENTS;
 use crate::icons::{self, Icon};
+use crate::sidebar::FOLDERS;
 use crate::state::{Sheet, State, View};
 use harbor_core::api::{Action, ReplyMode};
 use leptos::prelude::*;
@@ -44,11 +45,7 @@ fn commands(state: State) -> Vec<Command> {
             }),
         );
     }
-    for (id, name, icon) in [
-        ("SENT", "Sent", icons::SEND),
-        ("ARCHIVE", "Archive", icons::ARCHIVE),
-        ("TRASH", "Trash", icons::TRASH),
-    ] {
+    for (id, name, icon) in FOLDERS {
         add(
             "Go to",
             name.into(),
@@ -71,17 +68,12 @@ fn commands(state: State) -> Vec<Command> {
     add("Actions", "Drafts".into(), icons::DRAFTS, "", sheet(Sheet::Drafts));
     add("Actions", "Accounts".into(), icons::ACCOUNTS, "", sheet(Sheet::Accounts));
 
-    let open = state.opened.with_untracked(|o| match o {
-        Some(Ok(o)) => Some((o.labels.clone(), o.message.starred)),
-        _ => None,
-    });
-    if let Some((labels, starred)) = open {
+    if let Some((trashed, inbox, _, starred)) = state.opened.with_untracked(crate::state::flags) {
         let reply = move |mode| Callback::new(move |()| state.reply(mode));
         let act = move |action| Callback::new(move |()| state.act(action));
         add("This message", "Reply".into(), icons::REPLY, "R", reply(ReplyMode::Reply));
         add("This message", "Forward".into(), icons::FORWARD, "F", reply(ReplyMode::Forward));
-        let trashed = labels.iter().any(|l| l == "TRASH");
-        if !trashed && labels.iter().any(|l| l == "INBOX") {
+        if !trashed && inbox {
             add("This message", "Archive".into(), icons::ARCHIVE, "E", act(Action::Archive));
         }
         if !trashed {
@@ -123,7 +115,7 @@ fn commands(state: State) -> Vec<Command> {
             format!("Accent: {name}"),
             icons::APPEARANCE,
             "",
-            Callback::new(move |()| state.set_accent(id)),
+            Callback::new(move |()| crate::appearance::set("accent", id)),
         );
     }
     // An account is shown by its colour, as everywhere else.

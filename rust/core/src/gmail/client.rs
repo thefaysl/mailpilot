@@ -153,16 +153,11 @@ struct ErrorReason {
 pub struct GmailClient<H, T> {
     http: H,
     token: T,
-    base: String,
 }
 
 impl<H: Http, T: TokenSource> GmailClient<H, T> {
     pub fn new(http: H, token: T) -> Self {
-        GmailClient {
-            http,
-            token,
-            base: GMAIL_API.into(),
-        }
+        GmailClient { http, token }
     }
 
     /// Resolves once a token is in hand, without a request: sign-in problems surface here.
@@ -171,7 +166,7 @@ impl<H: Http, T: TokenSource> GmailClient<H, T> {
     }
 
     async fn call<R: DeserializeOwned>(&self, method: Method, path: &str, params: &[(&str, &str)], body: Option<Value>) -> Result<R, ProviderError> {
-        let mut url = format!("{}{path}", self.base);
+        let mut url = format!("{GMAIL_API}{path}");
         for (i, (k, v)) in params.iter().enumerate() {
             url.push(if i == 0 { '?' } else { '&' });
             url.push_str(&format!("{k}={}", encode(v)));
@@ -221,17 +216,11 @@ impl<H: Http, T: TokenSource> GmailClient<H, T> {
             .collect())
     }
 
-    pub async fn list_messages(&self, page: Option<&str>, max: usize) -> Result<MessageList, ProviderError> {
+    /// Newest first. `query` is Gmail's own search syntax; Spam and Trash are left out by default.
+    pub async fn list_messages(&self, query: Option<&str>, page: Option<&str>, max: usize) -> Result<MessageList, ProviderError> {
         let max = max.to_string();
         let mut params = vec![("maxResults", max.as_str())];
-        params.extend(page.map(|p| ("pageToken", p)));
-        self.call(Method::Get, "/messages", &params, None).await
-    }
-
-    /// Gmail's own query syntax; Spam and Trash are left out by default.
-    pub async fn search_messages(&self, query: &str, page: Option<&str>, max: usize) -> Result<MessageList, ProviderError> {
-        let max = max.to_string();
-        let mut params = vec![("q", query), ("maxResults", max.as_str())];
+        params.extend(query.map(|q| ("q", q)));
         params.extend(page.map(|p| ("pageToken", p)));
         self.call(Method::Get, "/messages", &params, None).await
     }

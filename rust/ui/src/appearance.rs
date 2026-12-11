@@ -24,6 +24,19 @@ fn storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok()?
 }
 
+fn system_dark() -> Option<web_sys::MediaQueryList> {
+    web_sys::window()?.match_media("(prefers-color-scheme: dark)").ok().flatten()
+}
+
+/// Whether this theme choice is dark now; anything but "dark" and "light" follows macOS.
+pub fn is_dark(theme: Option<&str>) -> bool {
+    match theme {
+        Some("dark") => true,
+        Some("light") => false,
+        _ => system_dark().is_some_and(|q| q.matches()),
+    }
+}
+
 /// Light and grey-dark backgrounds. Black dark has no tint.
 pub const BACKGROUNDS: [(&str, &str); 12] = [
     ("default", "Neutral"),
@@ -97,12 +110,7 @@ pub fn apply() {
     let Some(root) = window.document().and_then(|d| d.document_element()) else {
         return;
     };
-    let system = window.match_media("(prefers-color-scheme: dark)").ok().flatten();
-    let dark = match choice("theme").as_deref() {
-        Some("dark") => true,
-        Some("light") => false,
-        _ => system.as_ref().is_some_and(web_sys::MediaQueryList::matches),
-    };
+    let dark = is_dark(choice("theme").as_deref());
     let _ = root.class_list().toggle_with_force("dark", dark);
     native_theme();
     // A browser has no desktop behind the page for the glass sidebar to show.
@@ -128,7 +136,7 @@ pub fn apply() {
 /// Applies now, and again when macOS changes between light and dark.
 pub fn follow_system() {
     apply();
-    let Some(query) = web_sys::window().and_then(|w| w.match_media("(prefers-color-scheme: dark)").ok().flatten()) else {
+    let Some(query) = system_dark() else {
         return;
     };
     let changed = Closure::<dyn Fn()>::new(apply);

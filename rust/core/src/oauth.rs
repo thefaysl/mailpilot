@@ -8,15 +8,8 @@ use sha2::{Digest, Sha256};
 use url::Url;
 use url::form_urlencoded::Serializer;
 
-pub struct Endpoints {
-    pub auth: &'static str,
-    pub token: &'static str,
-}
-
-pub const GOOGLE: Endpoints = Endpoints {
-    auth: "https://accounts.google.com/o/oauth2/v2/auth",
-    token: "https://oauth2.googleapis.com/token",
-};
+const AUTH: &str = "https://accounts.google.com/o/oauth2/v2/auth";
+const TOKEN: &str = "https://oauth2.googleapis.com/token";
 
 /// gmail.modify: read, label changes, trash, drafts and send. It does not allow permanent deletion.
 pub const SCOPES: &str = "openid email https://www.googleapis.com/auth/gmail.modify";
@@ -56,8 +49,8 @@ pub fn pkce_challenge(verifier: &str) -> String {
     URL_SAFE_NO_PAD.encode(Sha256::digest(verifier.as_bytes()))
 }
 
-pub fn authorization_url(endpoints: &Endpoints, client_id: &str, redirect_uri: &str, state: &str, challenge: &str) -> String {
-    let mut url = Url::parse(endpoints.auth).expect("a constant URL");
+pub fn authorization_url(client_id: &str, redirect_uri: &str, state: &str, challenge: &str) -> String {
+    let mut url = Url::parse(AUTH).expect("a constant URL");
     url.query_pairs_mut().extend_pairs([
         ("client_id", client_id),
         ("redirect_uri", redirect_uri),
@@ -148,7 +141,6 @@ fn expiry(expires_in: i64, now_ms: i64) -> i64 {
 
 pub async fn exchange_code(
     http: &impl Http,
-    endpoints: &Endpoints,
     client: &Client<'_>,
     code: &str,
     verifier: &str,
@@ -163,7 +155,7 @@ pub async fn exchange_code(
         ("redirect_uri", redirect_uri),
     ];
     form.extend(client.secret.map(|s| ("client_secret", s)));
-    let t: TokenResponse = parse(&post_form(http, endpoints.token, &form).await?)?;
+    let t: TokenResponse = parse(&post_form(http, TOKEN, &form).await?)?;
     let Some(refresh_token) = t.refresh_token.filter(|r| !r.is_empty()) else {
         return err("no_refresh_token");
     };
@@ -178,10 +170,10 @@ pub async fn exchange_code(
     ))
 }
 
-pub async fn refresh(http: &impl Http, endpoints: &Endpoints, client: &Client<'_>, refresh_token: &str, now_ms: i64) -> Result<Tokens, OAuthError> {
+pub async fn refresh(http: &impl Http, client: &Client<'_>, refresh_token: &str, now_ms: i64) -> Result<Tokens, OAuthError> {
     let mut form = vec![("grant_type", "refresh_token"), ("client_id", client.id), ("refresh_token", refresh_token)];
     form.extend(client.secret.map(|s| ("client_secret", s)));
-    let t: TokenResponse = parse(&post_form(http, endpoints.token, &form).await?)?;
+    let t: TokenResponse = parse(&post_form(http, TOKEN, &form).await?)?;
     if t.access_token.is_empty() || t.expires_in <= 0 {
         return err("bad_token_response");
     }

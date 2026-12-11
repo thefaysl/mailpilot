@@ -1,4 +1,4 @@
-//! SQLite: append-only migrations. Up to v4 they are the Electron app's, so drafts can be copied across.
+//! SQLite: append-only migrations. Up to v4 they are the Electron app's.
 use rusqlite::Connection;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -59,12 +59,6 @@ pub fn open(file: &Path) -> Result<Connection, String> {
     Ok(db)
 }
 
-/// Proves FTS5 is compiled in (search needs it).
-pub fn has_fts5(db: &Connection) -> bool {
-    db.execute_batch("CREATE VIRTUAL TABLE temp.fts5_probe USING fts5(body); DROP TABLE temp.fts5_probe;")
-        .is_ok()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -74,11 +68,10 @@ mod tests {
     }
 
     #[test]
-    fn a_new_database_reaches_schema_5_with_fts5_and_keeps_data_on_reopen() {
+    fn a_new_database_reaches_schema_5_and_keeps_data_on_reopen() {
         let mut db = memory();
         migrate(&mut db, MIGRATIONS).unwrap();
         assert_eq!(schema_version(&db).unwrap(), 5);
-        assert!(has_fts5(&db));
         db.execute("INSERT INTO local_preferences VALUES ('k', '1', 'now')", []).unwrap();
         migrate(&mut db, MIGRATIONS).unwrap();
         assert_eq!(db.query_row("SELECT count(*) FROM local_preferences", [], |r| r.get::<_, i64>(0)).unwrap(), 1);

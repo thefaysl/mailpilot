@@ -33,7 +33,7 @@ fn Item(
 }
 
 /// Folders shown across every account.
-const FOLDERS: [(&str, &str, &str); 3] = [
+pub const FOLDERS: [(&str, &str, &str); 3] = [
     ("SENT", "Sent", icons::SEND),
     ("ARCHIVE", "Archive", icons::ARCHIVE),
     ("TRASH", "Trash", icons::TRASH),

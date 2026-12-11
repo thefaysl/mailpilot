@@ -106,6 +106,18 @@ pub struct Search {
 
 pub type Key = (String, String);
 
+fn open_key(opened: &Option<OpenMessageResult>) -> Option<Key> {
+    let o = opened.as_ref()?.as_ref().ok()?;
+    Some((o.message.account_id.clone(), o.message.id.clone()))
+}
+
+/// (in Trash, in Inbox, unread, starred) of the open message: what decides which actions it offers.
+pub fn flags(opened: &Option<OpenMessageResult>) -> Option<(bool, bool, bool, bool)> {
+    let o = opened.as_ref()?.as_ref().ok()?;
+    let has = |label: &str| o.labels.iter().any(|l| l == label);
+    Some((has("TRASH"), has("INBOX"), o.message.unread, o.message.starred))
+}
+
 #[derive(Clone, Copy)]
 pub struct State {
     /// `None` while loading.
@@ -135,8 +147,6 @@ pub struct State {
     pub question: RwSignal<Option<Question>>,
     pub palette: RwSignal<bool>,
     pub collapsed: RwSignal<bool>,
-    /// Account colours depend on it: the close one is left out.
-    pub accent: RwSignal<String>,
     pub search: RwSignal<Option<Search>>,
     selection: StoredValue<u32>,
     searches: StoredValue<u32>,
@@ -174,7 +184,6 @@ impl State {
             question: RwSignal::new(None),
             palette: RwSignal::new(false),
             collapsed: RwSignal::new(false),
-            accent: RwSignal::new(crate::appearance::choice("accent").unwrap_or_else(|| "harbor".into())),
             search: RwSignal::new(None),
             selection: StoredValue::new(0),
             searches: StoredValue::new(0),
@@ -182,11 +191,6 @@ impl State {
             loads: StoredValue::new(0),
             toast_ids: StoredValue::new(0),
         }
-    }
-
-    pub fn set_accent(self, id: &'static str) {
-        crate::appearance::set("accent", id);
-        self.accent.set(id.into());
     }
 
     pub fn refresh_outbox(self) {
@@ -206,10 +210,7 @@ impl State {
     }
 
     pub fn reply(self, mode: ReplyMode) {
-        let Some((account_id, message_id)) = self.opened.with_untracked(|o| match o {
-            Some(Ok(o)) => Some((o.message.account_id.clone(), o.message.id.clone())),
-            _ => None,
-        }) else {
+        let Some((account_id, message_id)) = self.opened.with_untracked(open_key) else {
             return;
         };
         spawn_local(async move {
@@ -524,10 +525,7 @@ impl State {
         if self.acting.get_untracked().is_some() {
             return;
         }
-        let Some(key) = self.opened.with_untracked(|o| match o {
-            Some(Ok(o)) => Some((o.message.account_id.clone(), o.message.id.clone())),
-            _ => None,
-        }) else {
+        let Some(key) = self.opened.with_untracked(open_key) else {
             return;
         };
         let mine = self.selection.get_value();

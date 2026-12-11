@@ -5,7 +5,7 @@
     "main"
   ],
   "permissions": [
-    "allow-app-info",
+    
     "allow-list-accounts",
     "allow-check-accounts",
     "allow-connect-gmail",

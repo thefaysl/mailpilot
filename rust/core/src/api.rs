@@ -3,14 +3,6 @@ use serde::{Deserialize, Serialize};
 
 pub use crate::provider::{Action, AttachmentInfo};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AppInfo {
-    pub app_version: String,
-    pub schema_version: i64,
-    pub fts5: bool,
-}
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum ProviderType {

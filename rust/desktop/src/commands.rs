@@ -4,8 +4,8 @@ use harbor_core::api::*;
 use harbor_desktop::attachments::save_attachment as write_attachment;
 use harbor_desktop::mail::failure;
 use harbor_desktop::message::{is_account_id, is_message_id};
-use harbor_desktop::{db, store};
-use tauri::{AppHandle, State};
+use harbor_desktop::store;
+use tauri::State;
 
 type Answer<T> = Result<T, String>;
 
@@ -19,16 +19,6 @@ fn unavailable<E>(_: E) -> String {
 
 fn message_ref(account_id: &str, message_id: &str) -> Answer<()> {
     check(is_account_id(account_id) && is_message_id(message_id))
-}
-
-#[tauri::command]
-pub fn app_info(app: AppHandle, state: State<'_, App>) -> Answer<AppInfo> {
-    let db = state.db.lock();
-    Ok(AppInfo {
-        app_version: app.package_info().version.to_string(),
-        schema_version: db::schema_version(&db).map_err(unavailable)?,
-        fts5: db::has_fts5(&db),
-    })
 }
 
 #[tauri::command]

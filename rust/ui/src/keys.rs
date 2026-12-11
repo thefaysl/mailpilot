@@ -40,15 +40,7 @@ pub fn listen(state: State) {
         if command || ev.alt_key() {
             return;
         }
-        let flags = state.opened.with_untracked(|o| match o {
-            Some(Ok(o)) => Some((
-                o.labels.iter().any(|l| l == "TRASH"),
-                o.labels.iter().any(|l| l == "INBOX"),
-                o.message.unread,
-                o.message.starred,
-            )),
-            _ => None,
-        });
+        let flags = state.opened.with_untracked(crate::state::flags);
         match (ev.key().as_str(), flags) {
             ("j" | "ArrowDown", _) => state.step(1),
             ("k" | "ArrowUp", _) => state.step(-1),

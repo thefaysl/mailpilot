@@ -1,6 +1,5 @@
 /// Every app command needs an explicit permission in capabilities/: nothing is callable by default.
 const COMMANDS: &[&str] = &[
-    "app_info",
     "list_accounts",
     "check_accounts",
     "connect_gmail",

@@ -30,6 +30,22 @@ impl<H: Http> TokenSource for AccountToken<H> {
     }
 }
 
+fn unauthorized<T>(r: &Result<T, ProviderError>) -> bool {
+    matches!(r, Err(ProviderError::Unauthorized))
+}
+
+/// One call on an account's session: once more if Gmail refused the token, then the session is settled.
+macro_rules! attempt {
+    ($mail:ident, $account:ident, $session:ident, $refused:expr, $call:expr) => {{
+        let mut result = $call;
+        if $mail.retry_after($account, &$session, $refused(&result)) {
+            result = $call;
+        }
+        $mail.settle($account, &$session, $refused(&result));
+        result
+    }};
+}
+
 /// The provider session of one account.
 enum Session<'a, H> {
     Gmail(GmailSession<&'a H, AccountToken<H>>),
@@ -211,12 +227,7 @@ impl<H: Http> Mail<H> {
             db: self.db.clone(),
             account_id: account.into(),
         };
-        let mut result = session.sync(&mut cache).await;
-        if self.retry_after(account, &session, matches!(result, Err(ProviderError::Unauthorized))) {
-            result = session.sync(&mut cache).await;
-        }
-        self.settle(account, &session, matches!(result, Err(ProviderError::Unauthorized)));
-        result.map(drop)
+        attempt!(self, account, session, unauthorized, session.sync(&mut cache).await).map(drop)
     }
 
     /// Gmail accounts sync in parallel. OpenInbox logins sync one after another in connection order, so the first
@@ -251,12 +262,7 @@ impl<H: Http> Mail<H> {
 
     async fn fetch_body(&self, account: &str, message: &str) -> Result<Body, ProviderError> {
         let session = self.session(account)?;
-        let mut result = session.body(message).await;
-        if self.retry_after(account, &session, matches!(result, Err(ProviderError::Unauthorized))) {
-            result = session.body(message).await;
-        }
-        self.settle(account, &session, matches!(result, Err(ProviderError::Unauthorized)));
-        result
+        attempt!(self, account, session, unauthorized, session.body(message).await)
     }
 
     pub async fn open_message(&self, account: &str, message: &str) -> OpenMessageResult {
@@ -293,12 +299,7 @@ impl<H: Http> Mail<H> {
     /// One page of one account's own search. The matches are stored, so they open like any other message.
     pub async fn search_account(&self, account: &str, query: &str, page: Option<&str>) -> SearchResult {
         let session = self.session(account).map_err(failure)?;
-        let mut result = session.search(query, page, SEARCH_PER_ACCOUNT).await;
-        if self.retry_after(account, &session, matches!(result, Err(ProviderError::Unauthorized))) {
-            result = session.search(query, page, SEARCH_PER_ACCOUNT).await;
-        }
-        self.settle(account, &session, matches!(result, Err(ProviderError::Unauthorized)));
-        let found = result.map_err(failure)?;
+        let found = attempt!(self, account, session, unauthorized, session.search(query, page, SEARCH_PER_ACCOUNT).await).map_err(failure)?;
         store::add_found(&mut self.db.lock(), account, &found.records).map_err(|_| Failure::Error)?;
         Ok(SearchPage {
             messages: found.records.iter().filter_map(|m| self.cached(account, &m.id)).map(|c| c.summary).collect(),
@@ -324,11 +325,7 @@ impl<H: Http> Mail<H> {
             return Err(Failure::NotFound);
         }
         let session = self.session(account).map_err(failure)?;
-        let mut result = session.act(message, action).await;
-        if self.retry_after(account, &session, matches!(result, Err(ProviderError::Unauthorized))) {
-            result = session.act(message, action).await;
-        }
-        self.settle(account, &session, matches!(result, Err(ProviderError::Unauthorized)));
+        let result = attempt!(self, account, session, unauthorized, session.act(message, action).await);
         match result {
             Ok(labels) => {
                 let applied = store::apply_labels(&mut self.db.lock(), account, message, &labels).map_err(|_| Failure::Error)?;
@@ -353,24 +350,14 @@ impl<H: Http> Mail<H> {
             return Err(ProviderError::NotFound);
         }
         let session = self.session(account)?;
-        let mut result = session.attachment(message, attachment).await;
-        if self.retry_after(account, &session, matches!(result, Err(ProviderError::Unauthorized))) {
-            result = session.attachment(message, attachment).await;
-        }
-        self.settle(account, &session, matches!(result, Err(ProviderError::Unauthorized)));
-        result
+        attempt!(self, account, session, unauthorized, session.attachment(message, attachment).await)
     }
 
     /// Sends through the account's provider; the outbox decides what the outcome means.
     pub async fn send(&self, account: &str, m: &OutgoingMessage) -> Result<String, SendError> {
         let session = self.session(account).map_err(SendError::refused)?;
-        let unauthorized = |r: &Result<String, SendError>| matches!(r, Err(e) if !e.maybe_sent && e.code == "unauthorized");
-        let mut result = session.send(m).await;
         // A refused token means nothing went out, so one more try with a fresh one is safe.
-        if self.retry_after(account, &session, unauthorized(&result)) {
-            result = session.send(m).await;
-        }
-        self.settle(account, &session, unauthorized(&result));
-        result
+        let refused = |r: &Result<String, SendError>| matches!(r, Err(e) if !e.maybe_sent && e.code == "unauthorized");
+        attempt!(self, account, session, refused, session.send(m).await)
     }
 }

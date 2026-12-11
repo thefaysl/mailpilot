@@ -6,7 +6,7 @@ use harbor_desktop::accounts::{Accounts, Google};
 use harbor_desktop::db::{self, Db};
 use harbor_desktop::mail::Mail;
 use harbor_desktop::outbox::Outbox;
-use harbor_desktop::{attachments, http, import, message, store, vault};
+use harbor_desktop::{attachments, http, message, store, vault};
 use std::path::PathBuf;
 use std::sync::Arc;
 use tauri::webview::NewWindowResponse;
@@ -75,18 +75,7 @@ fn start(app: &tauri::App) -> Result<App, Box<dyn std::error::Error>> {
         None => app.path().data_dir()?.join("MailPilot-rust"),
     };
     std::fs::create_dir_all(&dir)?;
-    let mut connection = db::open(&dir.join("mailpilot.db"))?;
-    // A test run never reads the owner's real data unless pointed at some.
-    let old = match &test {
-        Some(_) => std::env::var_os("MAILPILOT_ELECTRON_DATA").map(PathBuf::from),
-        None => Some(app.path().data_dir()?.join("MailPilot")),
-    };
-    if let Some(old) = old {
-        // Failing to copy old drafts must not stop the app; it is tried again next start.
-        if import::copy_drafts(&mut connection, &old.join("mailpilot.db")).is_err() {
-            eprintln!("drafts of the old app were not copied");
-        }
-    }
+    let connection = db::open(&dir.join("mailpilot.db"))?;
     let db = Db::new(connection);
     let client = http::Client::new()?;
     let accounts = Arc::new(Accounts::new(db.clone(), Arc::new(vault::Keychain), client.clone(), google(), open_externally));
@@ -172,7 +161,6 @@ fn main() {
             }
         })
         .invoke_handler(tauri::generate_handler![
-            commands::app_info,
             commands::list_accounts,
             commands::check_accounts,
             commands::connect_gmail,

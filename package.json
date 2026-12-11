@@ -9,16 +9,14 @@
     "postinstall": "install-electron",
     "dev": "electron-vite dev",
     "build": "electron-vite build",
-    "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json && tsc -p tsconfig.e2e.json && tsc -p prototype/tsconfig.json",
+    "typecheck": "tsc -p tsconfig.node.json && tsc -p tsconfig.web.json && tsc -p tsconfig.e2e.json",
     "lint": "eslint .",
     "test": "vitest run",
     "verify": "pnpm lint && pnpm typecheck && pnpm test && pnpm build",
     "package:mac": "electron-vite build && electron-builder --mac --dir",
     "test:e2e": "playwright test",
     "test:rust-ui": "playwright test -c rust/ui/playwright.config.ts",
-    "verify:packaged": "pnpm package:mac && pnpm test:e2e",
-    "prototype": "vite --config prototype/vite.config.ts",
-    "prototype:build": "vite build --config prototype/vite.config.ts"
+    "verify:packaged": "pnpm package:mac && pnpm test:e2e"
   },
   "dependencies": {
     "better-sqlite3": "^13.1.1",

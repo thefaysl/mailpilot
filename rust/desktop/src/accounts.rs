@@ -5,7 +5,7 @@ use crate::loopback;
 use crate::vault::Vault;
 use harbor_core::api::{AccountStatus, AccountSummary, ConnectError, ConnectFailure, ConnectResult, OpenInboxSettings, ProviderType};
 use harbor_core::http::Http;
-use harbor_core::oauth::{self, Endpoints};
+use harbor_core::oauth;
 use harbor_core::openinbox::{Cookies, OpenInboxClient, server_origin};
 use harbor_core::provider::ProviderError;
 use rusqlite::{OptionalExtension, params};
@@ -49,7 +49,6 @@ pub struct Accounts<H> {
     vault: Arc<dyn Vault>,
     http: H,
     google: Google,
-    endpoints: Endpoints,
     open_browser: OpenBrowser,
     pub timeout: Duration,
     /// Cancels the sign-in that is waiting for the browser, if any.
@@ -104,7 +103,6 @@ impl<H: Http> Accounts<H> {
             vault,
             http,
             google,
-            endpoints: oauth::GOOGLE,
             open_browser: Box::new(open_browser),
             timeout: Duration::from_secs(300),
             pending: Mutex::new(None),
@@ -228,7 +226,7 @@ impl<H: Http> Accounts<H> {
             Err(code) => return oauth_failure(code),
         };
         let redirect = receiver.redirect_uri.clone();
-        let url = oauth::authorization_url(&self.endpoints, client_id, &redirect, &state, &oauth::pkce_challenge(&verifier));
+        let url = oauth::authorization_url(client_id, &redirect, &state, &oauth::pkce_challenge(&verifier));
         if (self.open_browser)(&url).is_err() {
             return failed(ConnectError::Failed);
         }
@@ -240,7 +238,7 @@ impl<H: Http> Accounts<H> {
             id: client_id,
             secret: self.google.client_secret.as_deref(),
         };
-        match oauth::exchange_code(&self.http, &self.endpoints, &client, &code, &verifier, &redirect, now_ms()).await {
+        match oauth::exchange_code(&self.http, &client, &code, &verifier, &redirect, now_ms()).await {
             Ok((t, identity)) => {
                 let saved = SavedTokens {
                     access_token: t.access_token,
@@ -337,7 +335,7 @@ impl<H: Http> Accounts<H> {
             id: client_id,
             secret: self.google.client_secret.as_deref(),
         };
-        match oauth::refresh(&self.http, &self.endpoints, &client, &tokens.refresh_token, now_ms()).await {
+        match oauth::refresh(&self.http, &client, &tokens.refresh_token, now_ms()).await {
             Ok(t) => {
                 self.put(
                     &row.credential,

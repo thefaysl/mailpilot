@@ -385,11 +385,6 @@ pub async fn call(command: &str, args: Value) -> Result<Value, String> {
     }
     let scenario = param("scenario").unwrap_or_default();
     match command {
-        "app_info" => ok(AppInfo {
-            app_version: "0.1.0".into(),
-            schema_version: 5,
-            fts5: true,
-        }),
         "list_accounts" | "check_accounts" => ok(accounts()),
         "sync_mail" => {
             pause(700).await;

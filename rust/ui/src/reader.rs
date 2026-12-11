@@ -1,5 +1,5 @@
 use crate::icons::{self, Icon};
-use crate::list::{clock, day_name, sender};
+use crate::list::{clock, day_name, matches, sender};
 use crate::state::{State, View};
 use crate::tauri::invoke;
 use harbor_core::api::Action;
@@ -58,18 +58,7 @@ fn size(bytes: u64) -> String {
 
 #[component]
 fn Toolbar(state: State) -> impl IntoView {
-    // (in Trash, in Inbox, unread, starred)
-    let flags = Memo::new(move |_| {
-        state.opened.with(|o| match o {
-            Some(Ok(o)) => Some((
-                o.labels.iter().any(|l| l == "TRASH"),
-                o.labels.iter().any(|l| l == "INBOX"),
-                o.message.unread,
-                o.message.starred,
-            )),
-            _ => None,
-        })
-    });
+    let offers = Memo::new(move |_| state.opened.with(crate::state::flags));
     let tool = move |action: Action, icon: &'static str, name: &'static str, key: &'static str, label_class: &'static str| {
         view! {
             <button type="button" class="tool" data-testid=format!("action-{action:?}").to_lowercase() disabled=move || state.acting.get().is_some() title=format!("{name} ({key})") on:click=move |_| state.act(action)>
@@ -89,7 +78,7 @@ fn Toolbar(state: State) -> impl IntoView {
     view! {
         <div class="toolbar" role="toolbar" aria-label="Message actions" data-tauri-drag-region>
             {move || {
-                flags.get().map(|(trash, inbox, unread, starred)| {
+                offers.get().map(|(trash, inbox, unread, starred)| {
                     view! {
                         {reply(ReplyMode::Reply, icons::REPLY, "Reply", "R", "")}
                         {reply(ReplyMode::ReplyAll, icons::REPLY_ALL, "Reply all", "A", "wide")}
@@ -229,12 +218,9 @@ fn Overview(state: State) -> impl IntoView {
     let rows = move || {
         let needle = state.query.get().trim().to_lowercase();
         let searching = state.search.with(Option::is_some);
-        state.messages.with(|m| {
-            m.as_ref().is_some_and(|m| {
-                m.iter()
-                    .any(|m| searching || needle.is_empty() || format!("{} {} {}", m.from, m.subject, m.snippet).to_lowercase().contains(&needle))
-            })
-        })
+        state
+            .messages
+            .with(|m| m.as_ref().is_some_and(|m| m.iter().any(|m| searching || matches(m, &needle))))
     };
     view! {
         <div class="empty">

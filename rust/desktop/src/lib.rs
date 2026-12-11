@@ -4,7 +4,6 @@ pub mod accounts;
 pub mod attachments;
 pub mod db;
 pub mod http;
-pub mod import;
 pub mod loopback;
 pub mod mail;
 pub mod message;

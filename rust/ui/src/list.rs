@@ -1,5 +1,6 @@
 //! The message list as a timetable: day headings, one time column, the account as a flag stripe plus its name.
 use crate::icons::{self, Icon};
+use crate::sidebar::FOLDERS;
 use crate::state::{Filter, Key, Sheet, State};
 use harbor_core::api::{Failure, MessageSummary, SyncState};
 use leptos::prelude::*;
@@ -54,6 +55,11 @@ pub fn sender(from: &str) -> String {
     } else {
         name.to_string()
     }
+}
+
+/// The list's own filter: the people, subject and preview of what is loaded.
+pub fn matches(m: &MessageSummary, needle: &str) -> bool {
+    format!("{} {} {}", m.from, m.subject, m.snippet).to_lowercase().contains(needle)
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -226,14 +232,12 @@ pub fn List(state: State) -> impl IntoView {
         let view = state.view.get();
         let folder = match view.label.as_str() {
             "INBOX" => None,
-            "SENT" => Some("Sent".to_string()),
-            "ARCHIVE" => Some("Archive".to_string()),
-            "TRASH" => Some("Trash".to_string()),
-            other => Some(
-                state
+            other => Some(match FOLDERS.iter().find(|f| f.0 == other) {
+                Some(f) => f.1.to_string(),
+                None => state
                     .labels
                     .with(|l| l.iter().find(|x| x.id == other).map_or_else(|| other.to_string(), |x| x.name.clone())),
-            ),
+            }),
         };
         match (view.account, folder) {
             (None, None) => "All inboxes".into(),
@@ -262,11 +266,7 @@ pub fn List(state: State) -> impl IntoView {
             if needle.is_empty() {
                 return entries(list);
             }
-            let found: Vec<MessageSummary> = list
-                .iter()
-                .filter(|m| format!("{} {} {}", m.from, m.subject, m.snippet).to_lowercase().contains(&needle))
-                .cloned()
-                .collect();
+            let found: Vec<MessageSummary> = list.iter().filter(|m| matches(m, &needle)).cloned().collect();
             entries(&found)
         })
     });

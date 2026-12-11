@@ -32,7 +32,7 @@ async fn fetch_records<H: Http, T: TokenSource>(client: &GmailClient<H, T>, ids:
 }
 
 pub async fn search_gmail<H: Http, T: TokenSource>(client: &GmailClient<H, T>, query: &str, page: Option<&str>, limit: usize) -> Result<Found, ProviderError> {
-    let list = client.search_messages(query, page, limit).await?;
+    let list = client.list_messages(Some(query), page, limit).await?;
     let ids = list.messages.into_iter().map(|m| m.id).collect();
     Ok(Found {
         records: fetch_records(client, ids).await?.0,
@@ -47,7 +47,7 @@ async fn initial<H: Http, T: TokenSource>(client: &GmailClient<H, T>, store: &mu
     let mut ids = Vec::new();
     let mut page: Option<String> = None;
     loop {
-        let res = client.list_messages(page.as_deref(), 500.min(limit - ids.len())).await?;
+        let res = client.list_messages(None, page.as_deref(), 500.min(limit - ids.len())).await?;
         ids.extend(res.messages.into_iter().map(|m| m.id));
         page = res.next_page_token;
         if page.is_none() || ids.len() >= limit {

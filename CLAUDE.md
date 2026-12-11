@@ -37,8 +37,8 @@ Electron, React, TypeScript, Vite, Tailwind, shadcn/ui, Lucide, Zustand, Zod, SQ
 Inspect repo/docs first. Implement one milestone at a time. State plan before edits. Run lint, typecheck, tests and build. Add failure-path tests. Update docs. Report exact commands/results and manual setup. Never invent test results.
 
 ## Rust rewrite (since 2026-12-10)
-New work goes into `rust/` (Tauri 2 + Leptos); follow `docs/RUST.md`. The rules above apply to it unchanged. The
-Electron app in `src/` stays the daily app until the Rust app reaches parity.
+New work goes into `rust/` (Tauri 2 + Leptos); follow `docs/RUST.md`. The rules above apply to it unchanged. Since
+2026-12-10 the Rust app is the daily app; the Electron app in `src/` stays as a fallback.
 
 ## Order
 Follow `docs/PLAN.md` (supersedes the old 8-milestone order): Day 0 → P1 skeleton + packaging proof →

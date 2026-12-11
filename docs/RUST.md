@@ -9,7 +9,7 @@ Decided by the owner on 2026-12-10: rewrite the whole app in Rust, with a better
 | UI | Leptos 0.8 (Rust compiled to WASM), plain CSS. No React, no JavaScript of our own. |
 | Sign-ins | Users sign in again once. The Electron vault is not read and not changed. |
 | Data | The Rust app uses `~/Library/Application Support/MailPilot-rust/`. Drafts are copied from the old database on first run (read only). It does not move into the old folder (owner, 2026-12-10). |
-| GitHub | Branch `rust-rewrite`, started from `p4b-compose` (PR 9, not merged). |
+| GitHub | R1 to R5 (PR 10) and P6 (PR 11) are merged into `main`, after P4b (PR 9), on 2026-12-11. |
 | Review | No Codex (owner, 2026-11-16). Command-level checks in `docs/phases/RN.md`. |
 
 The Rust app is the daily app since 2026-12-10; the Electron app stays as a fallback. Rules in `CLAUDE.md` (security, provider is
@@ -22,7 +22,7 @@ rust/
   desktop/  Tauri app: SQLite, Keychain, accounts, sync, outbox, attachments, commands.
   ui/       Leptos app (built by Trunk).
 ```
-The JSON fixtures in `tests/fixtures/` are shared by both implementations until cutover.
+The JSON fixtures in `tests/fixtures/` are shared by both implementations while both exist.
 
 ## Stages
 | Stage | Content | Accept |
@@ -34,7 +34,8 @@ The JSON fixtures in `tests/fixtures/` are shared by both implementations until 
 | R5 Parity and quality | `jury` rounds, owner test on real accounts, cutover | jury fix list done; owner accepts |
 
 ## Status
-R1 to R4 are built on branch `rust-rewrite` (checks in `docs/phases/R1.md` to `R4.md`). The owner test of R4 passed (2026-12-10). R5 is done (`docs/phases/R5.md`): the Rust app is installed in Applications as the daily app. P6 (hardening, search) is built on `p6-hardening`; the owner test is open (`docs/phases/P6.md`).
+R1 to R5 and P6 are done and merged into `main` (checks in `docs/phases/R1.md` to `R5.md` and `P6.md`). The Rust app is
+installed in Applications as the daily app. Next: P7 (release), which needs the Apple Developer Program.
 
 ## Known differences from Electron
 - Tauri on macOS renders with WebKit, not Chromium. The liquid-glass refraction filter does not work there; blur and

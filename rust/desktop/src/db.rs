@@ -1,4 +1,4 @@
-//! SQLite: the same append-only migrations as the Electron app (schema v4), so drafts can be copied across.
+//! SQLite: append-only migrations. Up to v4 they are the Electron app's, so drafts can be copied across.
 use rusqlite::Connection;
 use std::path::Path;
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -24,6 +24,7 @@ const MIGRATIONS: &[&str] = &[
     include_str!("sql/2.sql"),
     include_str!("sql/3.sql"),
     include_str!("sql/4.sql"),
+    include_str!("sql/5.sql"),
 ];
 
 pub fn schema_version(db: &Connection) -> rusqlite::Result<i64> {
@@ -53,6 +54,8 @@ pub fn open(file: &Path) -> Result<Connection, String> {
     db.execute_batch("PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON;")
         .map_err(|e| e.to_string())?;
     migrate(&mut db, MIGRATIONS)?;
+    // Search matches are kept for one run only, so they cannot pile up.
+    db.execute("DELETE FROM email_messages WHERE search_only = 1", []).map_err(|e| e.to_string())?;
     Ok(db)
 }
 
@@ -71,10 +74,10 @@ mod tests {
     }
 
     #[test]
-    fn a_new_database_reaches_schema_4_with_fts5_and_keeps_data_on_reopen() {
+    fn a_new_database_reaches_schema_5_with_fts5_and_keeps_data_on_reopen() {
         let mut db = memory();
         migrate(&mut db, MIGRATIONS).unwrap();
-        assert_eq!(schema_version(&db).unwrap(), 4);
+        assert_eq!(schema_version(&db).unwrap(), 5);
         assert!(has_fts5(&db));
         db.execute("INSERT INTO local_preferences VALUES ('k', '1', 'now')", []).unwrap();
         migrate(&mut db, MIGRATIONS).unwrap();
@@ -87,9 +90,29 @@ mod tests {
         migrate(&mut db, MIGRATIONS).unwrap();
         let mut broken = MIGRATIONS.to_vec();
         broken.push("CREATE TABLE half (x); nonsense;");
-        assert!(migrate(&mut db, &broken).unwrap_err().contains("migration 5"));
-        assert_eq!(schema_version(&db).unwrap(), 4);
+        assert!(migrate(&mut db, &broken).unwrap_err().contains("migration 6"));
+        assert_eq!(schema_version(&db).unwrap(), 5);
         assert!(db.prepare("SELECT * FROM half").is_err());
+    }
+
+    #[test]
+    fn search_matches_kept_from_the_last_run_are_dropped_on_open() {
+        let file = std::env::temp_dir().join(format!("harbor-db-{}.db", uuid::Uuid::new_v4()));
+        let db = open(&file).unwrap();
+        db.execute_batch(
+            "INSERT INTO email_accounts VALUES ('a', 'gmail', 'x', 'a@b.c', 'connected', 'r', 't', 't');
+             INSERT INTO email_messages (account_id, provider_message_id, provider_thread_id, from_header, to_header, cc_header, subject, snippet, received_at, unread, starred, search_only)
+             VALUES ('a', 'synced', 't', '', '', '', '', '', 1, 0, 0, 0), ('a', 'found', 't', '', '', '', '', '', 1, 0, 0, 1);",
+        )
+        .unwrap();
+        drop(db);
+        let db = open(&file).unwrap();
+        let left: String = db
+            .query_row("SELECT group_concat(provider_message_id) FROM email_messages", [], |r| r.get(0))
+            .unwrap();
+        assert_eq!(left, "synced");
+        drop(db);
+        let _ = std::fs::remove_file(&file);
     }
 
     #[test]

@@ -3,17 +3,18 @@
 use crate::accounts::Accounts;
 use crate::db::Db;
 use crate::message;
-use crate::sanitize::sanitize_email_html;
+use crate::sanitize::{html_to_text, sanitize_email_html};
 use crate::store::{self, Cached, SqliteStore};
 use futures_util::future::{join, join_all};
 use harbor_core::api::{
-    AccountStatus, AccountSummary, Action, ActionResult, Failure, MessageState, OpenMessageResult, OpenedMessage, ProviderType, SyncState, SyncStatus,
+    AccountStatus, AccountSummary, Action, ActionResult, Failure, MessageState, OpenMessageResult, OpenedMessage, ProviderType, SearchPage, SearchResult,
+    SyncState, SyncStatus,
 };
 use harbor_core::compose::{OutgoingMessage, SendError};
 use harbor_core::gmail::{GmailClient, GmailSession, TokenSource};
 use harbor_core::http::Http;
 use harbor_core::openinbox::OpenInboxSession;
-use harbor_core::provider::{AttachmentData, Body, MailSession, ProviderError, SyncResult, SyncStore};
+use harbor_core::provider::{AttachmentData, Body, Found, MailSession, ProviderError, SyncResult, SyncStore};
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
 use tokio::sync::Mutex as AsyncMutex;
@@ -51,6 +52,9 @@ impl<H: Http> Session<'_, H> {
     async fn body(&self, id: &str) -> Result<Body, ProviderError> {
         either!(self, s => s.body(id))
     }
+    async fn search(&self, query: &str, page: Option<&str>, limit: usize) -> Result<Found, ProviderError> {
+        either!(self, s => s.search(query, page, limit))
+    }
     async fn act(&self, id: &str, action: Action) -> Result<Vec<String>, ProviderError> {
         either!(self, s => s.act(id, action))
     }
@@ -81,6 +85,8 @@ pub fn failure(e: ProviderError) -> Failure {
         _ => Failure::Error,
     }
 }
+
+const SEARCH_PER_ACCOUNT: usize = 50;
 
 type Queue = Mutex<HashMap<String, Arc<AsyncMutex<()>>>>;
 
@@ -264,7 +270,8 @@ impl<H: Http> Mail<H> {
             match self.fetch_body(account, message).await {
                 Ok(body) => {
                     let html = body.html.map(|h| sanitize_email_html(&h).html);
-                    let text = body.text.or_else(|| html.is_none().then(String::new));
+                    // A message with HTML only keeps its readable text too, so a search finds it.
+                    let text = body.text.or_else(|| Some(html.as_deref().map(html_to_text).unwrap_or_default()));
                     store::save_body(&mut self.db.lock(), account, message, html.as_deref(), text.as_deref(), &body.attachments).map_err(|_| Failure::Error)?;
                     (cached.body_html, cached.body_text, cached.attachments) = (html, text, body.attachments);
                 }
@@ -281,6 +288,32 @@ impl<H: Http> Mail<H> {
             labels: cached.labels,
             attachments: cached.attachments,
         })
+    }
+
+    /// One page of one account's own search. The matches are stored, so they open like any other message.
+    pub async fn search_account(&self, account: &str, query: &str, page: Option<&str>) -> SearchResult {
+        let session = self.session(account).map_err(failure)?;
+        let mut result = session.search(query, page, SEARCH_PER_ACCOUNT).await;
+        if self.retry_after(account, &session, matches!(result, Err(ProviderError::Unauthorized))) {
+            result = session.search(query, page, SEARCH_PER_ACCOUNT).await;
+        }
+        self.settle(account, &session, matches!(result, Err(ProviderError::Unauthorized)));
+        let found = result.map_err(failure)?;
+        store::add_found(&mut self.db.lock(), account, &found.records).map_err(|_| Failure::Error)?;
+        Ok(SearchPage {
+            messages: found.records.iter().filter_map(|m| self.cached(account, &m.id)).map(|c| c.summary).collect(),
+            next: found.next,
+        })
+    }
+
+    /// Waits for running syncs, then forgets the saved mail. The next sync downloads it again.
+    pub async fn rebuild_cache(&self) -> Result<(), ProviderError> {
+        let locks: Vec<_> = self.accounts.list()?.iter().map(|a| lock_for(&self.syncing, &a.id)).collect();
+        let mut turns = Vec::new();
+        for lock in &locks {
+            turns.push(lock.lock().await);
+        }
+        store::clear_cache(&mut self.db.lock()).map_err(|_| ProviderError::Store)
     }
 
     /// Changes the message at the provider first; the cache is updated only from the provider's answer.

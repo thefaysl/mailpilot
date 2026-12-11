@@ -86,6 +86,8 @@ fn commands(state: State) -> Vec<Command> {
         }
         if !trashed {
             add("This message", "Move to Trash".into(), icons::TRASH, "#", act(Action::Trash));
+        } else {
+            add("This message", "Restore from Trash".into(), icons::RESTORE, "Z", act(Action::Untrash));
         }
         add(
             "This message",

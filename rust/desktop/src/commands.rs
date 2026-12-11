@@ -149,3 +149,30 @@ pub async fn reply_draft(state: State<'_, App>, account_id: String, message_id: 
     message_ref(&account_id, &message_id)?;
     Ok(state.outbox.reply(&account_id, &message_id, mode).await)
 }
+
+fn search_text(query: &str) -> Answer<&str> {
+    let query = query.trim();
+    check((1..=200).contains(&query.chars().count()))?;
+    Ok(query)
+}
+
+#[tauri::command]
+pub fn search_saved(state: State<'_, App>, query: String) -> Answer<Vec<MessageSummary>> {
+    store::search_saved(&state.db.lock(), search_text(&query)?).map_err(unavailable)
+}
+
+#[tauri::command]
+pub async fn search_account(state: State<'_, App>, account_id: String, query: String, page: Option<String>) -> Answer<SearchResult> {
+    check(is_account_id(&account_id))?;
+    // A page token is the provider's own: short and plain.
+    check(
+        page.as_deref()
+            .is_none_or(|p| (1..=200).contains(&p.len()) && p.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'_')),
+    )?;
+    Ok(state.mail.search_account(&account_id, search_text(&query)?, page.as_deref()).await)
+}
+
+#[tauri::command]
+pub async fn rebuild_cache(state: State<'_, App>) -> Answer<()> {
+    state.mail.rebuild_cache().await.map_err(unavailable)
+}

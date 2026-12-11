@@ -29,6 +29,7 @@ pub fn listen(state: State) {
         if let Some(field) = typing {
             // Escape leaves the filter field.
             if ev.key() == "Escape" && field.id() == "find" {
+                state.end_search();
                 state.query.set(String::new());
                 if let Ok(field) = field.dyn_into::<web_sys::HtmlElement>() {
                     let _ = field.blur();
@@ -62,7 +63,9 @@ pub fn listen(state: State) {
             ("r", Some(_)) => state.reply(ReplyMode::Reply),
             ("a", Some(_)) => state.reply(ReplyMode::ReplyAll),
             ("f", Some(_)) => state.reply(ReplyMode::Forward),
+            ("Escape", _) => state.end_search(),
             ("e", Some((false, true, _, _))) => state.act(Action::Archive),
+            ("z", Some((true, ..))) => state.act(Action::Untrash),
             ("#", Some((false, ..))) => state.act(Action::Trash),
             ("s", Some((.., starred))) => state.act(if starred { Action::Unstar } else { Action::Star }),
             ("u", Some((_, _, unread, _))) => state.act(if unread { Action::Read } else { Action::Unread }),

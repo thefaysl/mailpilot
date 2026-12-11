@@ -4,7 +4,7 @@
 use super::client::{GmailClient, TokenSource};
 use super::parse::to_record;
 use crate::http::Http;
-use crate::provider::{Changes, MessageRecord, ProviderError, SyncKind, SyncResult, SyncStore};
+use crate::provider::{Changes, Found, MessageRecord, ProviderError, SyncKind, SyncResult, SyncStore};
 use futures_util::{StreamExt, TryStreamExt, stream};
 use std::collections::BTreeSet;
 
@@ -29,6 +29,15 @@ async fn fetch_records<H: Http, T: TokenSource>(client: &GmailClient<H, T>, ids:
         }
     }
     Ok((records, gone))
+}
+
+pub async fn search_gmail<H: Http, T: TokenSource>(client: &GmailClient<H, T>, query: &str, page: Option<&str>, limit: usize) -> Result<Found, ProviderError> {
+    let list = client.search_messages(query, page, limit).await?;
+    let ids = list.messages.into_iter().map(|m| m.id).collect();
+    Ok(Found {
+        records: fetch_records(client, ids).await?.0,
+        next: list.next_page_token,
+    })
 }
 
 async fn initial<H: Http, T: TokenSource>(client: &GmailClient<H, T>, store: &mut dyn SyncStore, limit: usize, replace: bool) -> Result<usize, ProviderError> {

@@ -32,6 +32,8 @@ pub struct State {
     pub threads: BTreeMap<u64, Thread>,
     pub page_size: usize,
     pub drop_summary_field: Option<&'static str>,
+    /// An older server without `/search`.
+    pub no_search: bool,
     pub omit_counter: Option<u64>,
     next_id: u64,
     /// session token → pending (waiting for a 2FA code).
@@ -64,6 +66,7 @@ impl FakeOpenInbox {
             threads: BTreeMap::new(),
             page_size: 2,
             drop_summary_field: None,
+            no_search: false,
             omit_counter: None,
             next_id: 200_000,
             sessions: HashMap::new(),
@@ -291,6 +294,22 @@ impl State {
                     Value::Null
                 };
                 ok(json!({ "threads": page, "nextCursor": next }))
+            }
+            (Method::Get, ["search"]) if !self.no_search => {
+                let words: Vec<String> = q("q").unwrap_or("").to_lowercase().split_whitespace().map(String::from).collect();
+                let mailbox = q("mailbox").map(number);
+                let found: Vec<Value> = self
+                    .threads
+                    .values()
+                    .filter(|t| mailbox.is_none_or(|m| t.summary["mailboxId"] == m))
+                    .filter(|t| {
+                        let all = format!("{} {}", t.summary, json!(t.messages)).to_lowercase();
+                        words.iter().all(|w| all.contains(w))
+                    })
+                    .take(50)
+                    .map(|t| self.summary(t))
+                    .collect();
+                ok(json!({ "threads": found }))
             }
             (Method::Get, ["threads", id]) => {
                 let Some(t) = self.threads.get(&number(id)) else {

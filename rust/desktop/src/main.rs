@@ -190,6 +190,9 @@ fn main() {
             commands::send_draft,
             commands::delete_draft,
             commands::reply_draft,
+            commands::search_saved,
+            commands::search_account,
+            commands::rebuild_cache,
         ])
         .build(tauri::generate_context!())
         .expect("error while running Harbor Mail")

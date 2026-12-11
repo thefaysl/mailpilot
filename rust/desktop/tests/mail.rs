@@ -297,3 +297,155 @@ async fn the_newest_session_cookie_is_kept_so_a_rotating_server_does_not_sign_yo
         assert_eq!(r.mail.sync_one(&id).await.state, SyncState::Ok);
     }
 }
+
+/// A message the account has at Gmail that the cached window does not (no history record, so no sync brings it).
+fn older_at_gmail(r: &Rig, words: &str) -> String {
+    let mut old = clone_message(&metadata(2), 90); // an unread one
+    old["internalDate"] = "1000000000000".into();
+    old["bodyText"] = words.into();
+    let id = old["id"].as_str().unwrap().to_string();
+    r.world.gmail.state().messages.push(old);
+    id
+}
+
+fn found(r: &Rig, words: &str) -> Vec<String> {
+    store::search_saved(&r.db.lock(), words).unwrap().into_iter().map(|m| m.id).collect()
+}
+
+#[tokio::test]
+async fn saved_mail_is_searched_by_every_word_and_by_the_text_of_opened_messages() {
+    let r = rig();
+    let g = gmail(&r).await;
+    let first = store::query_messages(&r.db.lock(), &query(Some(&g), "INBOX")).unwrap()[0].clone();
+    let word = first.subject.split_whitespace().next().unwrap().to_uppercase();
+    assert!(found(&r, &word).contains(&first.id), "case does not matter");
+    assert!(found(&r, &format!("{word} no-such-word")).is_empty(), "every word must match");
+    assert!(found(&r, "   ").is_empty());
+    // An HTML body has no plain text from the provider: its readable text is kept so it can be found.
+    r.db.lock()
+        .execute("UPDATE email_messages SET body_text = 'Pelican' WHERE provider_message_id = ?", [&first.id])
+        .unwrap();
+    assert_eq!(found(&r, "pelican"), std::slice::from_ref(&first.id));
+    r.mail.act(&g, &first.id, Action::Trash).await.unwrap();
+    assert!(found(&r, "pelican").is_empty(), "Trash is left out");
+}
+
+#[tokio::test]
+async fn a_server_match_can_be_opened_but_does_not_join_the_inbox_or_its_count() {
+    let r = rig();
+    let g = gmail(&r).await;
+    let old = older_at_gmail(&r, "the pelican report");
+    let (list, unread) = (ids(&r, Some(&g), "INBOX"), store::unread_counts(&r.db.lock()).unwrap());
+    let answer = r.mail.search_account(&g, "pelican", None).await.unwrap();
+    assert_eq!(answer.next, None);
+    let hits = answer.messages;
+    assert_eq!(hits.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), [old.as_str()]);
+    assert_eq!(ids(&r, Some(&g), "INBOX"), list);
+    assert_eq!(store::unread_counts(&r.db.lock()).unwrap(), unread);
+    assert!(r.mail.open_message(&g, &old).await.is_ok());
+    assert!(r.mail.act(&g, &old, Action::Star).await.is_ok());
+    // A sync that prunes the cached window leaves search matches alone.
+    r.db.lock().execute("UPDATE sync_states SET cursor = cursor", []).unwrap();
+    r.mail.sync_one(&g).await;
+    assert!(store::get_message(&r.db.lock(), &g, &old).unwrap().is_some());
+}
+
+#[test]
+fn pruning_a_synced_window_keeps_search_matches_and_a_sync_that_lists_one_makes_it_normal() {
+    let db = memory_db();
+    db.lock()
+        .execute(
+            "INSERT INTO email_accounts VALUES ('a', 'openinbox', 'x', 'a@b.c', 'connected', 'r', 't', 't')",
+            [],
+        )
+        .unwrap();
+    let record = |id: &str| MessageRecord {
+        id: id.into(),
+        label_ids: vec!["INBOX".into()],
+        ..MessageRecord::default()
+    };
+    store::add_found(&mut db.lock(), "a", &[record("1"), record("2")]).unwrap();
+    assert!(store::query_messages(&db.lock(), &query(None, "INBOX")).unwrap().is_empty());
+    let mut cache = SqliteStore {
+        db: db.clone(),
+        account_id: "a".into(),
+    };
+    cache
+        .apply(Changes {
+            upserts: vec![record("2")],
+            keep_only: Some(vec!["2".into()]),
+            cursor: "c".into(),
+            ..Changes::default()
+        })
+        .unwrap();
+    let listed: Vec<String> = store::query_messages(&db.lock(), &query(None, "INBOX"))
+        .unwrap()
+        .into_iter()
+        .map(|m| m.id)
+        .collect();
+    assert_eq!(listed, ["2"]);
+    assert!(store::get_message(&db.lock(), "a", "1").unwrap().is_some());
+    // Found again later, a synced message stays a synced one.
+    store::add_found(&mut db.lock(), "a", &[record("2")]).unwrap();
+    assert_eq!(store::query_messages(&db.lock(), &query(None, "INBOX")).unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn a_search_that_fails_says_why() {
+    let r = rig();
+    let g = gmail(&r).await;
+    let oi = openinbox(&r, 1).await;
+    r.world.openinbox.state().no_search = true;
+    assert_eq!(r.mail.search_account(&oi, "a", None).await, Err(Failure::NotFound));
+    r.world.openinbox.state().network = false;
+    assert_eq!(r.mail.search_account(&oi, "a", None).await, Err(Failure::Offline));
+    r.world.openinbox.state().network = true;
+    r.world.openinbox.state().sessions.clear();
+    assert_eq!(r.mail.search_account(&oi, "a", None).await, Err(Failure::AuthExpired));
+    assert!(r.mail.search_account(&g, "a", None).await.is_ok(), "one failing account does not stop another");
+    assert_eq!(r.mail.search_account("no-such-account", "a", None).await, Err(Failure::NotFound));
+}
+
+#[tokio::test]
+async fn rebuilding_the_cache_keeps_accounts_drafts_and_preferences_and_a_sync_fills_it_again() {
+    let r = rig();
+    let g = gmail(&r).await;
+    let before = ids(&r, Some(&g), "INBOX");
+    {
+        let db = r.db.lock();
+        db.execute("INSERT INTO local_preferences VALUES ('k', '1', 'now')", []).unwrap();
+        db.execute(
+            "INSERT INTO outbox VALUES ('d', ?, 'draft', 'a@b.c', '', '', 's', 'b', NULL, NULL, NULL, 'now', 'now')",
+            [&g],
+        )
+        .unwrap();
+    }
+    r.mail.rebuild_cache().await.unwrap();
+    assert!(ids(&r, Some(&g), "INBOX").is_empty());
+    assert_eq!(store::cursor(&r.db.lock(), &g), None);
+    let count = |sql: &str| r.db.lock().query_row(sql, [], |row| row.get::<_, i64>(0)).unwrap();
+    assert_eq!(count("SELECT count(*) FROM email_accounts"), 1);
+    assert_eq!(count("SELECT count(*) FROM outbox"), 1);
+    assert_eq!(count("SELECT count(*) FROM local_preferences"), 1);
+    r.mail.sync_one(&g).await;
+    assert_eq!(ids(&r, Some(&g), "INBOX"), before);
+}
+
+#[tokio::test]
+async fn a_second_page_of_server_matches_is_fetched_and_stored_too() {
+    let r = rig();
+    let g = gmail(&r).await;
+    // 60 older matches: more than one page.
+    for i in 0..60 {
+        let mut old = clone_message(&metadata(2), 200 + i);
+        old["internalDate"] = (1_000_000_000_000u64 + i * 1000).to_string().into();
+        old["bodyText"] = "pelican".into();
+        r.world.gmail.state().messages.push(old);
+    }
+    let first = r.mail.search_account(&g, "pelican", None).await.unwrap();
+    assert_eq!(first.messages.len(), 50);
+    let second = r.mail.search_account(&g, "pelican", first.next.as_deref()).await.unwrap();
+    assert_eq!((second.messages.len(), second.next), (10, None));
+    assert!(first.messages.iter().all(|m| second.messages.iter().all(|n| n.id != m.id)));
+    assert!(r.mail.open_message(&g, &second.messages[0].id).await.is_ok());
+}

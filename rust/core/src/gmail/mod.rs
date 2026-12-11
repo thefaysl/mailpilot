@@ -5,11 +5,11 @@ mod sync;
 
 pub use client::{GMAIL_API, GmailClient, Message, Part, TokenSource};
 pub use parse::{extract_body, find_attachment, to_record};
-pub use sync::{INITIAL_LIMIT, sync_gmail};
+pub use sync::{INITIAL_LIMIT, search_gmail, sync_gmail};
 
 use crate::compose::{Address, Mime, OutgoingMessage, SendError, base64_url, build_mime};
 use crate::http::Http;
-use crate::provider::{Action, AttachmentData, Body, MailSession, ProviderError, SyncResult, SyncStore};
+use crate::provider::{Action, AttachmentData, Body, Found, MailSession, ProviderError, SyncResult, SyncStore};
 
 pub struct GmailSession<H, T> {
     pub client: GmailClient<H, T>,
@@ -24,6 +24,10 @@ impl<H: Http, T: TokenSource> MailSession for GmailSession<H, T> {
 
     async fn body(&self, id: &str) -> Result<Body, ProviderError> {
         Ok(extract_body(&self.client.full(id).await?))
+    }
+
+    async fn search(&self, query: &str, page: Option<&str>, limit: usize) -> Result<Found, ProviderError> {
+        search_gmail(&self.client, query, page, limit).await
     }
 
     /// Gmail answers with the labels after the change: callers update their cache from that answer only.

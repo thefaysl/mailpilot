@@ -60,7 +60,7 @@ fn App() -> impl IntoView {
 
     view! {
         <a class="skip" href="#messages">"Skip to messages"</a>
-        <div class="app" class:collapsed=move || state.collapsed.get()>
+        <div class="app" class:collapsed=move || state.collapsed.get() class:first=move || state.accounts.with(|a| a.as_ref().is_some_and(Vec::is_empty))>
             <sidebar::Sidebar state=state />
             <main style:display="contents">
                 <list::List state=state />

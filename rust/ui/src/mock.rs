@@ -220,7 +220,46 @@ fn summary(i: usize, labels: &[String]) -> MessageSummary {
         unread: labels.iter().any(|l| l == "UNREAD"),
         starred: labels.iter().any(|l| l == "STARRED"),
     }
+    .lengthened(i)
 }
+
+trait Lengthened {
+    fn lengthened(self, i: usize) -> Self;
+}
+
+impl Lengthened for MessageSummary {
+    fn lengthened(mut self, i: usize) -> Self {
+        if heavy() && i < LONG.len() {
+            self.from = LONG[i].0.into();
+            self.subject = LONG[i].1.into();
+        }
+        if heavy() && i == 1 {
+            self.to = (1..=9)
+                .map(|n| format!("Colleague Number {n} <colleague.{n}@department.example.com>"))
+                .collect::<Vec<_>>()
+                .join(", ");
+        }
+        self
+    }
+}
+
+/// `?scenario=heavy`: lengths and counts like a real mailbox, where the default mail is short and tidy.
+fn heavy() -> bool {
+    param("scenario").as_deref() == Some("heavy")
+}
+
+const LONG: [(&str, &str); 4] = [
+    (
+        "The Weekly Product Newsletter from a Company With a Very Long Name <no-reply@notifications.mail.example.com>",
+        "Your December digest: eleven new features, three price changes and one thing you should read before the holidays begin",
+    ),
+    (
+        "Dr. Annemarie Schulz-Hohenfeld (Steuerberatung) <annemarie.schulz-hohenfeld@kanzlei.example.com>",
+        "AW: AW: WG: Rechnungsunterlagen und Nachweise für die Steuererklärung 2026 (bitte bis Freitag zurücksenden)",
+    ),
+    ("no-reply@accounts.example.com", "Security alert"),
+    ("bounce+0123456789abcdef0123456789@mailer.notifications.example.com", ""),
+];
 
 fn accounts() -> Vec<AccountSummary> {
     if param("scenario").as_deref() == Some("none") {
@@ -368,10 +407,28 @@ pub async fn call(command: &str, args: Value) -> Result<Value, String> {
                 })
                 .collect::<Vec<_>>())
         }
-        "list_labels" => ok(["Inbox", "Starred", "Sent", "Archive", "Trash", "Receipts"].map(|n| LabelSummary {
-            id: n.to_uppercase(),
-            name: n.into(),
-        })),
+        "list_labels" => {
+            let mut names = vec!["Inbox", "Starred", "Sent", "Archive", "Trash", "Receipts"];
+            if heavy() {
+                names.extend([
+                    "Important",
+                    "Drafts",
+                    "Spam",
+                    "Clients",
+                    "Invoices and tax documents 2026",
+                    "Travel",
+                    "Family",
+                    "Projects/Harbor/Release",
+                ]);
+            }
+            ok(names
+                .into_iter()
+                .map(|n| LabelSummary {
+                    id: n.to_uppercase(),
+                    name: n.into(),
+                })
+                .collect::<Vec<_>>())
+        }
         "list_messages" => {
             let q: MessageQuery = serde_json::from_value(args["query"].clone()).map_err(|e| e.to_string())?;
             if scenario == "empty" || scenario == "none" {
@@ -385,13 +442,15 @@ pub async fn call(command: &str, args: Value) -> Result<Value, String> {
                     .collect::<Vec<_>>())
             })
         }
+        "unread_counts" if scenario == "empty" || scenario == "none" => ok(Vec::<UnreadCount>::new()),
         "unread_counts" => STATE.with_borrow(|s| {
             ok((0..ACCOUNTS.len())
                 .map(|a| UnreadCount {
                     account_id: account_id(a),
                     unread: (0..MAIL.len())
                         .filter(|i| MAIL[*i].0 == a && visible_in(&s.labels[*i], "INBOX") && s.labels[*i].iter().any(|l| l == "UNREAD"))
-                        .count() as i64,
+                        .count() as i64
+                        * if heavy() { 107 } else { 1 },
                 })
                 .collect::<Vec<_>>())
         }),
@@ -408,7 +467,7 @@ pub async fn call(command: &str, args: Value) -> Result<Value, String> {
             .await;
             let m = MAIL[i];
             let labels = STATE.with_borrow(|s| s.labels[i].clone());
-            let attachments = (!m.7.is_empty())
+            let mut attachments: Vec<AttachmentInfo> = (!m.7.is_empty())
                 .then(|| AttachmentInfo {
                     id: "1".into(),
                     filename: m.7.into(),
@@ -417,12 +476,22 @@ pub async fn call(command: &str, args: Value) -> Result<Value, String> {
                 })
                 .into_iter()
                 .collect();
+            if heavy() && i == 1 {
+                attachments = (1..=5)
+                    .map(|n| AttachmentInfo {
+                        id: n.to_string(),
+                        filename: format!("Steuerunterlagen_2026_Anlage_{n}_Kopie_endgueltig_unterschrieben.pdf"),
+                        mime_type: "application/pdf".into(),
+                        size: 2_400_000,
+                    })
+                    .collect();
+            }
             let opened: OpenMessageResult = Ok(OpenedMessage {
                 message: summary(i, &labels),
                 labels,
                 account_email: ACCOUNTS[m.0].0.into(),
                 provider: ACCOUNTS[m.0].1,
-                body_url: Some(format!("mock-body/{}.html", i % 3)),
+                body_url: Some(format!("mock-body/{}.html", if heavy() && i == 0 { 3 } else { i % 3 })),
                 attachments,
             });
             ok(opened)

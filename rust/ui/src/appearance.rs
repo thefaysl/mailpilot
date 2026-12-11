@@ -1,9 +1,9 @@
-//! Theme, accent, glass and density on <html>. The saved choice wins; in a browser build a query parameter is the
+//! Theme, dark shade, background, gradient, glass, accent and density on <html>. The saved choice wins; in a browser build a query parameter is the
 //! starting value.
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::Closure;
 
-pub const ACCENTS: [(&str, &str); 8] = [
+pub const ACCENTS: [(&str, &str); 14] = [
     ("harbor", "Harbor"),
     ("blue", "Blue"),
     ("indigo", "Indigo"),
@@ -12,10 +12,53 @@ pub const ACCENTS: [(&str, &str); 8] = [
     ("orange", "Orange"),
     ("green", "Green"),
     ("graphite", "Graphite"),
+    ("red", "Red"),
+    ("amber", "Amber"),
+    ("olive", "Olive"),
+    ("cyan", "Cyan"),
+    ("magenta", "Magenta"),
+    ("brown", "Brown"),
 ];
 
 fn storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok()?
+}
+
+/// Light and grey-dark backgrounds. Black dark has no tint.
+pub const BACKGROUNDS: [(&str, &str); 12] = [
+    ("default", "Neutral"),
+    ("paper", "Paper"),
+    ("sand", "Sand"),
+    ("slate", "Slate"),
+    ("sage", "Sage"),
+    ("plum", "Plum"),
+    ("sky", "Sky"),
+    ("mint", "Mint"),
+    ("rose", "Rose"),
+    ("peach", "Peach"),
+    ("honey", "Honey"),
+    ("stone", "Stone"),
+];
+
+pub const GRADIENTS: [(&str, &str); 9] = [
+    ("none", "None"),
+    ("dawn", "Dawn"),
+    ("ocean", "Ocean"),
+    ("forest", "Forest"),
+    ("dusk", "Dusk"),
+    ("sunset", "Sunset"),
+    ("aurora", "Aurora"),
+    ("berry", "Berry"),
+    ("lagoon", "Lagoon"),
+];
+
+/// How much of the desktop shows through the sidebar, in percent. The older on/off choice still counts.
+pub fn glass() -> u32 {
+    match choice("glass").as_deref() {
+        Some("off") => 0,
+        Some("on") | None => 45,
+        Some(v) => v.parse().unwrap_or(45).min(80),
+    }
 }
 
 pub fn choice(name: &str) -> Option<String> {
@@ -64,8 +107,21 @@ pub fn apply() {
     native_theme();
     // A browser has no desktop behind the page for the glass sidebar to show.
     let _ = root.class_list().toggle_with_force("browser", cfg!(feature = "mock"));
-    for (name, default) in [("accent", "harbor"), ("glass", "on"), ("density", "comfortable")] {
+    for (name, default) in [
+        ("accent", "harbor"),
+        ("density", "comfortable"),
+        ("shade", "black"),
+        ("bg", "default"),
+        ("grad", "none"),
+    ] {
         let _ = root.set_attribute(&format!("data-{name}"), choice(name).as_deref().unwrap_or(default));
+    }
+    // Black is meant to be black: nothing shows through.
+    let black = dark && choice("shade").as_deref() != Some("grey");
+    let see = if black { 0 } else { glass() };
+    let _ = root.set_attribute("data-glass", if see == 0 { "off" } else { "on" });
+    if let Ok(element) = root.dyn_into::<web_sys::HtmlElement>() {
+        let _ = element.style().set_property("--glass", &format!("{see}%"));
     }
 }
 

@@ -34,13 +34,24 @@ three panes, source and From account always clear). Scored with `jury`.
 └──────────────┴──────────────────────────────┴──────────────────────────────────┘
 ```
 
+## Rules from the design audit (2026-12-11, `docs/phases/UI1.md`)
+- An account keeps its colour whatever the accent: it is how the account is recognised.
+- The message keeps most of the reading pane. A long header scrolls; files stand below it, two shown until asked.
+- Mail without colours or tables follows the dark theme; a sender's design stays on white.
+- An empty state claims only what is known, and offers the next step.
+
+## Backgrounds (2026-12-11)
+- Twelve tints for light and grey dark; black dark has no tint and a solid sidebar. Gradients (nine choices) lie behind
+  the sidebar only, black dark too; a gradient gives the sidebar's faint text the stronger ink.
+- Every combination with every accent keeps small text at 4.5 : 1 (screen test).
+
 ## Genericness test
 Three panes with coloured avatar circles is the common answer. Changed: no avatar circles; a time column and day
 headings give the list its structure; the account is a flag stripe plus its name; the pending state is drawn as a
 passage, not a spinner.
 
 ## Parity list (from the Electron app; all must exist before R4 is done)
-Light/dark/system · 8 accents · glass on/off · density · ⌘K palette · keys J K E # S U C R A F ? ⌘\ ⌘Enter ·
+Light/dark/system · 14 accents · glass on/off · density · ⌘K palette · keys J K E # S U C R A F ? ⌘\ ⌘Enter ·
 Accounts, Appearance, Shortcuts, Drafts sheets · compose with not-sent and not-confirmed states · unread counts ·
 folded sync banner · toasts only after confirmation · attachments · toolbar labels that drop when narrow.
 

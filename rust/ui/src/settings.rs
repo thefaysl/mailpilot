@@ -1,5 +1,5 @@
 //! The Appearance and Shortcuts sheets.
-use crate::appearance::{ACCENTS, choice};
+use crate::appearance::{ACCENTS, BACKGROUNDS, GRADIENTS, choice};
 use crate::dialog::Dialog;
 use crate::state::State;
 use leptos::prelude::*;
@@ -22,10 +22,53 @@ fn Segmented(label: &'static str, options: &'static [(&'static str, &'static str
     }
 }
 
+/// A row of colour samples; the chosen one is ringed.
+#[component]
+fn Samples(
+    label: &'static str,
+    options: &'static [(&'static str, &'static str)],
+    kind: &'static str,
+    value: RwSignal<String>,
+    pick: Callback<&'static str>,
+) -> impl IntoView {
+    view! {
+        <div>
+            <p class="set-name">{label}</p>
+            <div class="samples" role="radiogroup" aria-label=label>
+                {options
+                    .iter()
+                    .map(|(id, name)| {
+                        let id: &'static str = id;
+                        view! {
+                            <button type="button" role="radio" aria-checked=move || (value.get() == id).to_string() on:click=move |_| pick.run(id)>
+                                <i class=format!("{kind}-{id}") aria-hidden="true"></i>
+                                <span>{*name}</span>
+                            </button>
+                        }
+                    })
+                    .collect_view()}
+            </div>
+        </div>
+    }
+}
+
 #[component]
 pub fn Appearance(state: State) -> impl IntoView {
     let signal = move |name: &'static str, default: &'static str| RwSignal::new(choice(name).unwrap_or_else(|| default.into()));
-    let (theme, glass, density) = (signal("theme", "system"), signal("glass", "on"), signal("density", "comfortable"));
+    let (theme, density) = (signal("theme", "system"), signal("density", "comfortable"));
+    let (shade, background, gradient) = (signal("shade", "black"), signal("bg", "default"), signal("grad", "none"));
+    let glass = RwSignal::new(crate::appearance::glass().to_string());
+    // Black dark mode keeps the sidebar solid.
+    let solid = move || {
+        let dark = match theme.get().as_str() {
+            "dark" => true,
+            "light" => false,
+            _ => web_sys::window()
+                .and_then(|w| w.match_media("(prefers-color-scheme: dark)").ok().flatten())
+                .is_some_and(|m| m.matches()),
+        };
+        dark && shade.get() == "black"
+    };
     let pick = move |name: &'static str, value: RwSignal<String>| {
         Callback::new(move |v: &'static str| {
             value.set(v.into());
@@ -36,6 +79,18 @@ pub fn Appearance(state: State) -> impl IntoView {
         <Dialog title="Appearance" on_close=move || state.sheet.set(None)>
             <div class="pad">
                 <Segmented label="Theme" options=&[("system", "System"), ("light", "Light"), ("dark", "Dark")] value=theme.into() pick=pick("theme", theme) />
+                <Segmented label="Dark mode shade" options=&[("black", "Black"), ("grey", "Grey")] value=shade.into() pick=pick("shade", shade) />
+                <Samples label="Background" options=&BACKGROUNDS kind="paper" value=background pick=pick("bg", background) />
+                {move || solid().then(|| view! { <p class="muted">"Black dark mode has no background tint. Light and grey use it."</p> })}
+                <Samples label="Gradient behind the sidebar" options=&GRADIENTS kind="blend" value=gradient pick=pick("grad", gradient) />
+                <label class="slide">
+                    <span class="set-name">{move || if solid() { "Glass: off in black dark mode".to_string() } else { format!("Glass: {}% of the desktop shows through", glass.get()) }}</span>
+                    <input type="range" min="0" max="80" step="5" prop:value=move || glass.get() disabled=solid on:input=move |ev| {
+                        let value = event_target_value(&ev);
+                        crate::appearance::set("glass", &value);
+                        glass.set(value);
+                    } />
+                </label>
                 <div>
                     <p class="set-name">"Accent colour"</p>
                     <div class="swatches" role="radiogroup" aria-label="Accent colour">
@@ -52,8 +107,6 @@ pub fn Appearance(state: State) -> impl IntoView {
                             .collect_view()}
                     </div>
                 </div>
-                <Segmented label="Glass" options=&[("on", "On"), ("off", "Off")] value=glass.into() pick=pick("glass", glass) />
-                <p class="muted">"Glass lets the desktop show through the sidebar. macOS \"Reduce transparency\" makes the sidebar solid."</p>
                 <Segmented label="Density" options=&[("comfortable", "Comfortable"), ("compact", "Compact")] value=density.into() pick=pick("density", density) />
             </div>
         </Dialog>

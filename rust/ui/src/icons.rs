@@ -39,3 +39,5 @@ pub fn Icon(d: &'static str) -> impl IntoView {
         <svg class="icon" aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" inner_html=d></svg>
     }
 }
+
+pub const COMMAND: &str = r#"<path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/>"#;

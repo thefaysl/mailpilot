@@ -61,15 +61,14 @@ fn ask_rebuild(state: State) {
         text: "Harbor Mail deletes the mail saved on this Mac and downloads it again. Accounts, drafts and settings stay. Mail on the server is not changed."
             .into(),
         yes: "Rebuild",
+        danger: false,
         then,
     }));
 }
 
 fn ask_disconnect(state: State, account: AccountSummary) {
     let kept = match account.provider {
-        ProviderType::Gmail => {
-            "Mail on the server stays, your drafts stay and the old app keeps working. To end Google's access, remove it in your Google account."
-        }
+        ProviderType::Gmail => "Mail on the server stays and your drafts stay. To end Google's access, also remove Harbor Mail in your Google account.",
         ProviderType::OpenInbox => "Mail on the server stays and your drafts stay.",
     };
     let id = account.id.clone();
@@ -93,6 +92,7 @@ fn ask_disconnect(state: State, account: AccountSummary) {
         title: format!("Disconnect {}?", account.email),
         text: format!("Harbor Mail removes the account and its saved sign-in from this app. {kept}"),
         yes: "Disconnect",
+        danger: true,
         then,
     }));
 }
@@ -102,7 +102,7 @@ pub fn Accounts(state: State) -> impl IntoView {
     let problem = RwSignal::new(None::<String>);
     let busy = RwSignal::new(false);
     let form = RwSignal::new(false);
-    let server = RwSignal::new("mail.faysl.shop".to_string());
+    let server = RwSignal::new(String::new());
     let (email, password, code) = (RwSignal::new(String::new()), RwSignal::new(String::new()), RwSignal::new(String::new()));
 
     let connected = move |result: Result<ConnectResult, String>| {
@@ -139,6 +139,8 @@ pub fn Accounts(state: State) -> impl IntoView {
 
     view! {
         <div class="pad">
+            // Adding a domain account takes the whole sheet, so its button is never below the fold.
+            <div class="pad" style:padding="0" class:hidden=move || form.get()>
             {move || {
                 let accounts = state.accounts.get().unwrap_or_default();
                 (!accounts.is_empty()).then(|| view! {
@@ -152,7 +154,7 @@ pub fn Accounts(state: State) -> impl IntoView {
                                     <span class=format!("flag {flag}") aria-hidden="true"></span>
                                     <div>
                                         {a.email.clone()}
-                                        <small class:warn=expired>{a.provider.name()}{expired.then_some(" · Sign-in expired: connect it again")}</small>
+                                        <small class:warn=expired>{a.provider.name()}{expired.then_some(" · Sign-in expired")}</small>
                                     </div>
                                     {expired.then(|| view! {
                                         <button type="button" class="primary" aria-label=format!("Reconnect {}", again.email) on:click=move |_| match again.provider {
@@ -171,18 +173,28 @@ pub fn Accounts(state: State) -> impl IntoView {
                 })
             }}
             <div style:display="flex" style:gap="8px" style:flex-wrap="wrap">
-                <button type="button" class="primary" on:click=move |_| gmail()>"Connect Gmail"</button>
-                <button type="button" class="secondary" on:click=move |_| form.update(|f| *f = !*f)>"Add OpenInbox account"</button>
-                <button type="button" class="secondary" on:click=move |_| ask_rebuild(state)>"Rebuild mail cache"</button>
+                <button type="button" class=move || if state.accounts.with(|a| a.iter().flatten().any(|a| a.status == AccountStatus::AuthExpired)) { "secondary" } else { "primary" } on:click=move |_| gmail()>"Connect Gmail"</button>
+                <button type="button" class="secondary" on:click=move |_| form.set(true)>"Add OpenInbox account"</button>
+            </div>
+            {move || state.accounts.with(|a| a.as_ref().is_some_and(|a| !a.is_empty())).then(|| view! {
+                <div class="upkeep">
+                    <span>"Mail missing or out of date?"</span>
+                    <button type="button" class="secondary" on:click=move |_| ask_rebuild(state)>"Rebuild mail cache"</button>
+                </div>
+            })}
             </div>
             {move || form.get().then(|| view! {
                 <form on:submit=openinbox class="pad" style:padding="0">
-                    <label>"Server"<input bind:value=server required /></label>
-                    <label>"Email"<input type="email" bind:value=email required autofocus /></label>
+                    <h3>"Add OpenInbox account"</h3>
+                    <label>"Server"<input bind:value=server required autofocus placeholder="mail.yourdomain.com" spellcheck="false" /></label>
+                    <label>"Email"<input type="email" bind:value=email required /></label>
                     <label>"Password"<input type="password" bind:value=password required /></label>
                     <label>"2FA code, if asked"<input inputmode="numeric" autocomplete="one-time-code" bind:value=code /></label>
                     <small class="muted">"The password is used once to sign in. Only the session is kept, in your Keychain."</small>
-                    <button type="submit" class="primary" disabled=move || busy.get()>{move || if busy.get() { "Signing in…" } else { "Sign in" }}</button>
+                    <div class="actions">
+                        <button type="button" class="secondary" on:click=move |_| form.set(false)>"Back"</button>
+                        <button type="submit" class="primary" disabled=move || busy.get()>{move || if busy.get() { "Signing in…" } else { "Sign in" }}</button>
+                    </div>
                 </form>
             })}
             {move || problem.get().map(|p| view! { <p role="alert"><Icon d=icons::WARNING />" "{p}</p> })}

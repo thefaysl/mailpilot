@@ -3,7 +3,8 @@
 // with its messages. Parts not yet seen live (multi-message threads, sent mail, attachments, deferred bodies) follow
 // the owner's API notes and are schema-checked, so a mismatch fails as `bad_response` instead of showing wrong mail.
 import { z } from 'zod'
-import type { Body, Folder, MailSession, MessageRecord, ProviderAction, SyncResult, SyncStore } from '../provider'
+import { SendError, refused } from '../compose'
+import { errorCode, type AttachmentInfo, type Body, type Folder, type MailSession, type MessageRecord, type ProviderAction, type SyncResult, type SyncStore } from '../provider'
 import { OpenInboxError, type OpenInboxClient } from './client'
 
 const Id = z.number().int().nonnegative() // up to ~1.2e14: exact in a double; stored as strings
@@ -12,6 +13,8 @@ const Mailbox = z.object({
   id: Id,
   address: z.string(),
   canSend: z.boolean(),
+  /** Every address the mailbox can send from (OpenInbox source: services/mailboxes). Absent on older servers. */
+  addresses: z.array(z.object({ address: z.string() })).optional(),
   labels: z.array(z.object({ id: Id, name: z.string() })).default([]),
 })
 const Mailboxes = z.array(Mailbox)
@@ -44,10 +47,19 @@ const Message = z.object({
   html: z.string().nullable(),
   htmlDeferred: z.boolean().default(false),
   truncated: z.boolean().default(false),
-  attachments: z.array(z.unknown()).default([]),
+  direction: z.enum(['in', 'out']).optional(),
+  status: z.string().optional(),
+  // Shape from the OpenInbox source (services/threads.ts): {id, filename, contentType, size, inline, contentId, stored}.
+  attachments: z
+    .array(z.object({ id: Id, filename: z.string().nullable(), contentType: z.string().nullable(), size: z.number(), stored: z.boolean().default(true) }))
+    .default([]),
 })
 const ThreadDetail = z.object({ thread: ThreadSummary, messages: z.array(Message) })
 const FullBody = z.object({ text: z.string().nullable(), html: z.string().nullable() })
+// POST /drafts → {id, threadId, attachments}; POST /drafts/:id/send → {status, error?} where status is 'sent',
+// 'failed' (with error), 'scheduled', or the message's current status if another request already claimed it.
+const DraftResult = z.object({ id: Id, threadId: Id })
+const SendResult = z.object({ status: z.string() })
 
 /** OpenInbox folder → the folder ids the app already uses (so All inboxes and the Trash/Spam rule work as for Gmail). */
 // snoozed and scheduled threads are in no folder the app shows until OpenInbox moves them back.
@@ -147,20 +159,86 @@ async function threadBody(client: OpenInboxClient, id: string): Promise<Body> {
     const full = m.htmlDeferred || m.truncated ? await client.get(`/messages/${m.id}/body`, FullBody) : m
     parts.push({ m, html: full.html, text: full.text })
   }
-  const attachmentCount = messages.reduce((n, m) => n + m.attachments.length, 0)
-  if (parts.length === 1) return { html: parts[0]!.html, text: parts[0]!.text, attachmentCount }
+  const attachments = messages.flatMap((m) => m.attachments.map(attachmentInfo))
+  if (parts.length === 1) return { html: parts[0]!.html, text: parts[0]!.text, attachments }
   const when = (ms: number | null) => (ms === null ? '' : new Date(ms).toISOString().replace('T', ' ').slice(0, 16) + ' UTC')
   const head = (m: z.infer<typeof Message>) => `${m.from ? format(m.from) : ''} · ${when(m.sentAt)}`
   if (parts.every((p) => p.html === null)) {
-    return { html: null, text: parts.map((p) => `${head(p.m)}\n\n${p.text ?? ''}`).join('\n\n────────\n\n'), attachmentCount }
+    return { html: null, text: parts.map((p) => `${head(p.m)}\n\n${p.text ?? ''}`).join('\n\n────────\n\n'), attachments }
   }
   const html = parts
     .map((p) => `<div><p><b>${esc(head(p.m))}</b></p>${p.html ?? `<pre>${esc(p.text ?? '')}</pre>`}</div>`)
     .join('<hr>')
-  return { html, text: null, attachmentCount }
+  return { html, text: null, attachments }
 }
 
-export function openInboxSession(client: OpenInboxClient, opts: OpenInboxSyncOptions = {}): MailSession {
+const attachmentInfo = (a: z.infer<typeof Message>['attachments'][number]): AttachmentInfo => ({
+  id: String(a.id),
+  filename: a.filename || 'attachment',
+  mimeType: a.contentType || 'application/octet-stream',
+  size: a.size,
+})
+
+/** Plain text as the simple HTML OpenInbox stores next to it (its `html` field is the body it sends). */
+const textAsHtml = (text: string) =>
+  text
+    .split(/\r?\n/)
+    .map((line) => `<div>${esc(line) || '<br>'}</div>`)
+    .join('')
+
+/**
+ * Two steps, as the OpenInbox web app does: save a draft, then send it. Until the send request is made nothing can
+ * have gone out, so every earlier failure is a refusal.
+ */
+async function send(client: OpenInboxClient, account: string, m: Parameters<MailSession['send']>[0]): Promise<{ id: string }> {
+  let draft: z.infer<typeof DraftResult>
+  try {
+    const mailboxes = await client.get('/mailboxes', Mailboxes)
+    let mailbox = mailboxes.find((b) => b.address.toLowerCase() === account.toLowerCase()) ?? mailboxes.find((b) => b.canSend)
+    let replyToMessageId: number | null = null
+    if (m.replyTo) {
+      const { thread, messages } = await client.get(`/threads/${encodeURIComponent(m.replyTo)}`, ThreadDetail)
+      mailbox = mailboxes.find((b) => b.id === thread.mailboxId)
+      const sent = messages.filter((x) => x.status !== 'draft')
+      replyToMessageId = ([...sent].reverse().find((x) => x.direction !== 'out') ?? sent.at(-1))?.id ?? null
+      if (replyToMessageId === null) throw new OpenInboxError('not_found')
+    }
+    if (!mailbox?.canSend) throw new SendError('cannot_send', false) // a read-only mailbox, or none
+    draft = await client.post('/drafts', DraftResult, {
+      mailboxId: mailbox.id,
+      from: mailbox.address,
+      to: m.to,
+      cc: m.cc,
+      bcc: m.bcc,
+      subject: m.subject,
+      html: textAsHtml(m.text),
+      text: m.text,
+      replyToMessageId,
+    })
+  } catch (e) {
+    throw e instanceof SendError ? e : new SendError(errorCode(e) ?? 'error', false)
+  }
+  let status: string
+  try {
+    status = (await client.post(`/drafts/${draft.id}/send`, SendResult, {})).status
+  } catch (e) {
+    const sure = refused(errorCode(e))
+    // Refused: the draft is still a draft at the server; remove it so a retry does not leave copies behind.
+    if (sure) await client.delete(`/drafts/${draft.id}`).catch(() => undefined)
+    throw new SendError(errorCode(e) ?? 'error', !sure)
+  }
+  if (status === 'sent') return { id: String(draft.threadId) }
+  // 'failed': OpenInbox tried its mail providers and none took it; it keeps the message as failed in the thread.
+  // Anything else ('sending', 'scheduled', …) is not a confirmed send and not a confirmed refusal.
+  throw new SendError(status === 'failed' ? 'delivery_failed' : 'bad_response', status !== 'failed')
+}
+
+export interface OpenInboxSessionOptions extends OpenInboxSyncOptions {
+  /** The login's own address: new messages are sent from the mailbox with this address when there is one. */
+  email?: string
+}
+
+export function openInboxSession(client: OpenInboxClient, opts: OpenInboxSessionOptions = {}): MailSession {
   return {
     sync: (store) => syncOpenInbox(client, store, opts),
     body: (id) => threadBody(client, id),
@@ -170,5 +248,14 @@ export function openInboxSession(client: OpenInboxClient, opts: OpenInboxSyncOpt
       const { thread } = await client.get(`/threads/${encodeURIComponent(id)}`, ThreadDetail)
       return labelsOf(thread)
     },
+    attachment: async (id, attachmentId) => {
+      const { messages } = await client.get(`/threads/${encodeURIComponent(id)}`, ThreadDetail)
+      // Looked up through the thread, so only attachments of this item can be asked for.
+      const a = messages.flatMap((m) => m.attachments).find((x) => String(x.id) === attachmentId)
+      if (!a || !a.stored) throw new OpenInboxError('not_found') // not kept: the server runs without attachment storage
+      const info = attachmentInfo(a)
+      return { filename: info.filename, mimeType: info.mimeType, data: await client.bytes(`/attachments/${a.id}`) }
+    },
+    send: (m) => send(client, opts.email ?? '', m),
   }
 }

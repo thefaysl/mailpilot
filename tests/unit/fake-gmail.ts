@@ -33,6 +33,12 @@ export class FakeGmail {
   canModify = true
   /** Request bodies of POSTs, in order. */
   posts: { path: string; body: unknown }[] = []
+  /** Messages accepted by /messages/send: the decoded RFC 5322 text and the thread asked for. */
+  sent: { id: string; raw: string; threadId?: string }[] = []
+  /** Carry the request out, then drop the connection before the answer arrives (return true for that path). */
+  dropAfter: ((path: string) => boolean) | null = null
+  /** Bytes behind attachment tokens (the full.4 fixture names ATT1…ATT5). */
+  attachmentData = new Map<string, string>([['ATT1', Buffer.from('png bytes 1').toString('base64url')]])
 
   constructor(seed: GmailMessage[] = metadataFixtures) {
     for (const m of seed) this.messages.set(m.id, structuredClone(m))
@@ -73,6 +79,13 @@ export class FakeGmail {
 
   /** POST /messages/{id}/modify | trash | untrash. Answers like Gmail: id, threadId and the labels afterwards. */
   private write(path: string, body: unknown): { status: number; body: unknown } | null {
+    if (path === '/messages/send') {
+      if (!this.canModify) return INSUFFICIENT_SCOPE
+      const b = body as { raw: string; threadId?: string }
+      const id = (0x18f2000000000000n + BigInt(this.sent.length)).toString(16)
+      this.sent.push({ id, raw: Buffer.from(b.raw, 'base64url').toString('utf8'), ...(b.threadId && { threadId: b.threadId }) })
+      return { status: 200, body: { id, threadId: b.threadId ?? id, labelIds: ['SENT'] } }
+    }
     const w = /^\/messages\/([^/]+)\/(modify|trash|untrash)$/.exec(path)
     if (!w) return null
     if (!this.canModify) return INSUFFICIENT_SCOPE
@@ -96,10 +109,23 @@ export class FakeGmail {
       const next = start + size < all.length ? String(start + size) : undefined
       return { status: 200, body: { messages: page.map((m) => ({ id: m.id, threadId: m.threadId })), ...(next && { nextPageToken: next }) } }
     }
+    const att = /^\/messages\/([^/]+)\/attachments\/([^/]+)$/.exec(path)
+    if (att) {
+      const data = this.messages.has(decodeURIComponent(att[1]!)) ? this.attachmentData.get(decodeURIComponent(att[2]!)) : undefined
+      return data === undefined ? NOT_FOUND : { status: 200, body: { size: Buffer.from(data, 'base64url').length, data } }
+    }
     const msg = /^\/messages\/([^/]+)$/.exec(path)
     if (msg) {
       const m = this.messages.get(decodeURIComponent(msg[1]!))
       if (!m) return NOT_FOUND
+      if (q.getAll('metadataHeaders').includes('Message-ID')) {
+        // What a reply needs. The References value carries an injection attempt: only <ids> may survive.
+        const headers = [
+          { name: 'Message-ID', value: `<${m.id}@mail.example>` },
+          { name: 'References', value: `<root@mail.example>\r\nBcc: thief@evil.example` },
+        ]
+        return { status: 200, body: { ...m, payload: { ...m.payload, headers } } }
+      }
       if (q.get('format') === 'full') {
         const full = fullFixtures.find((f) => f.id === m.id) ?? fullFixtures[0]!
         return { status: 200, body: { ...m, payload: full.payload } }
@@ -135,6 +161,7 @@ export class FakeGmail {
       this.posts.push({ path, body })
       out = this.write(path, body) ?? NOT_FOUND
     } else out = this.respond(path, url.searchParams)
+    if (this.dropAfter?.(path)) throw new TypeError('fetch failed')
     const body = structuredClone(out.body)
     return { ok: out.status < 400, status: out.status, json: async () => body }
   }

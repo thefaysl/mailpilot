@@ -41,7 +41,7 @@ test('shown as Harbor Mail, while the internal name that owns the Keychain key a
 test('packaged app runs SQLite migrations and FTS5 through IPC', async () => {
   const info = await page.evaluate(() => window.mailpilot.getInfo())
   expect(info.fts5).toBe(true)
-  expect(info.schemaVersion).toBe(3)
+  expect(info.schemaVersion).toBe(4)
   await expect(page.getByTestId('fts5')).toHaveText('FTS5 available')
   expect(existsSync(join(userData, 'mailpilot.db'))).toBe(true)
 })
@@ -55,7 +55,7 @@ test('renderer has no Node or Electron access', async () => {
   expect(globals).toEqual({
     require: 'undefined',
     process: 'undefined',
-    apiKeys: ['getInfo', 'listAccounts', 'checkAccounts', 'connectGmail', 'connectOpenInbox', 'disconnectAccount', 'syncMail', 'listLabels', 'listMessages', 'openMessage', 'messageAction'],
+    apiKeys: ['getInfo', 'listAccounts', 'checkAccounts', 'connectGmail', 'connectOpenInbox', 'disconnectAccount', 'syncMail', 'listLabels', 'listMessages', 'openMessage', 'messageAction', 'unreadCounts', 'saveAttachment', 'listOutbox', 'saveDraft', 'sendDraft', 'deleteDraft', 'replyDraft'],
   })
 })
 

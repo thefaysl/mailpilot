@@ -198,8 +198,9 @@ test('a slow openMessage answer for an earlier selection never replaces the curr
     message: second({ id, subject }),
     labels: ['INBOX'],
     accountEmail: 'owner@example.com',
+    provider: 'gmail',
     bodyUrl: null,
-    attachmentCount: 0,
+    attachments: [],
   })
   await page.getByTestId('messages').getByText('Second subject').click()
   await page.getByTestId('messages').getByText('Seeded subject').click()

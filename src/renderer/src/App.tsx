@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'framer-motion'
-import { AlertTriangle, Archive, Inbox, Keyboard, Layers, MailOpen, Monitor, Moon, Palette, PanelLeftClose, PanelLeftOpen, RefreshCw, Search, Star, Sun, Tag, Trash2, Users } from 'lucide-react'
+import { AlertTriangle, Archive, FileText, Inbox, Keyboard, Layers, MailOpen, Monitor, Moon, Palette, PanelLeftClose, PanelLeftOpen, PenSquare, RefreshCw, Reply, Search, Star, Sun, Tag, Trash2, Users } from 'lucide-react'
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import {
   visibleIn,
@@ -7,16 +7,20 @@ import {
   type AccountSummary,
   type ActionResult,
   type AppInfo,
+  type DraftInput,
   type LabelSummary,
   type MessageAction,
   type MessageQuery,
   type MessageSummary,
   type OpenMessageResult,
+  type OutboxItem,
+  type ReplyMode,
   type SyncState,
   type SyncStatus,
 } from '../../shared/api'
 import { Accounts } from './Accounts'
 import { ACCENTS, useAppearance } from './appearance'
+import { Compose, isEditable, problemText } from './Compose'
 import { Reader } from './Reader'
 import { AppearanceSheet, ShortcutsSheet } from './Settings'
 import { cn } from './ui/cn'
@@ -84,7 +88,7 @@ interface Toast {
   text: string
 }
 
-type Panel = 'accounts' | 'appearance' | 'shortcuts' | null
+type Panel = 'accounts' | 'appearance' | 'shortcuts' | 'drafts' | null
 
 export function App() {
   const ap = useAppearance()
@@ -109,6 +113,10 @@ export function App() {
   const [palette, setPalette] = useState(false)
   const [panel, setPanel] = useState<Panel>(null)
   const [toasts, setToasts] = useState<Toast[]>([])
+  /** The compose sheet: a new message, a reply/forward, or a saved draft being edited. */
+  const [compose, setCompose] = useState<DraftInput | OutboxItem | null>(null)
+  const [outbox, setOutbox] = useState<OutboxItem[]>([])
+  const [unread, setUnread] = useState<Record<string, number>>({})
   // Bumped on every selection; an open or action that finishes after the user moved on must not touch the UI.
   const selection = useRef(0)
   // Bumped on every list load; only the latest load may fill the list (views and filters change while loads run).
@@ -127,8 +135,13 @@ export function App() {
     setTimeout(() => setToasts((t) => t.filter((x) => x.id !== id)), 3200)
   }, [])
 
+  const refreshOutbox = useCallback(() => {
+    window.mailpilot.listOutbox().then(setOutbox, () => undefined)
+  }, [])
+
   useEffect(() => {
     const api = window.mailpilot
+    refreshOutbox()
     api.getInfo().then(setInfo, () => setError(true))
     api.listAccounts().then(
       (list) => {
@@ -140,7 +153,7 @@ export function App() {
         setAccountsError(true)
       },
     )
-  }, [])
+  }, [refreshOutbox])
 
   // A disconnected account can't stay selected, filtered or open in the reader.
   useEffect(() => {
@@ -169,6 +182,7 @@ export function App() {
       // shown in the list; the next sync or view change tries again
     }
     if (mine !== loads.current) return // a newer view, filter or refresh was asked for meanwhile
+    api.unreadCounts().then((rows) => setUnread(Object.fromEntries(rows.map((r) => [r.accountId, r.unread]))), () => undefined)
     setListError(next === null)
     if (next) setLabels(next[0])
     setMessages(next?.[1] ?? [])
@@ -262,10 +276,27 @@ export function App() {
     if (res.ok && res.message.unread) void send(res.message, 'read')
   }
 
-  // Keyboard: j/k move, e archive, # trash, s star, u read/unread, ? shortcuts, ⌘\ sidebar (⌘K lives in the palette).
+  function newMessage() {
+    setCompose({ id: null, accountId: view.accountId ?? accountFilter, to: '', cc: '', bcc: '', subject: '', body: '', replyTo: null })
+  }
+
+  async function reply(mode: ReplyMode) {
+    if (!opened?.ok) return
+    const draft = await window.mailpilot.replyDraft(opened.message.accountId, opened.message.id, mode).catch(() => null)
+    if (draft) setCompose(draft)
+    else toast('Could not start a reply to this message.')
+  }
+
+  // Keep the selected row in view when moving with the keyboard.
+  useEffect(() => {
+    document.querySelector('[data-testid=messages] [aria-current=true]')?.scrollIntoView({ block: 'nearest' })
+  }, [selected])
+
+  // Keyboard: j/k move, c compose, r/a/f reply, e archive, # trash, s star, u read/unread, ? shortcuts, ⌘\ sidebar
+  // (⌘K lives in the palette).
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable], [role=dialog]') || panel || palette) return
+      if ((e.target as HTMLElement).closest('input, textarea, select, [contenteditable], [role=dialog]') || panel || palette || compose) return
       if ((e.metaKey || e.ctrlKey) && e.key === '\\') return void (e.preventDefault(), setCollapsed((c) => !c))
       if (e.metaKey || e.ctrlKey || e.altKey) return
       const list = messages ?? []
@@ -278,7 +309,10 @@ export function App() {
       if (e.key === 'j' || e.key === 'ArrowDown') return step(1)
       if (e.key === 'k' || e.key === 'ArrowUp') return step(-1)
       if (e.key === '?') return setPanel('shortcuts')
-      if (!opened?.ok || acting) return
+      if (e.key === 'c') return void (e.preventDefault(), newMessage())
+      if (!opened?.ok) return
+      if (e.key === 'r' || e.key === 'a' || e.key === 'f') return void (e.preventDefault(), void reply(e.key === 'r' ? 'reply' : e.key === 'a' ? 'replyAll' : 'forward'))
+      if (acting) return
       const { message: m, labels: l } = opened
       if (e.key === 'e' && l.includes('INBOX') && !l.includes('TRASH')) void act('archive')
       else if (e.key === '#' && !l.includes('TRASH')) void act('trash')
@@ -296,7 +330,11 @@ export function App() {
   const title = unified ? 'All inboxes' : view.labelId === 'INBOX' || !viewLabel ? emailOf(view.accountId!) : viewLabel.name
 
   const current = opened?.ok ? opened : null
+  const totalUnread = all.reduce((n, a) => n + (unread[a.id] ?? 0), 0)
+  const unsent = outbox.filter((o) => o.state === 'failed' || o.state === 'unknown').length
   const commands: CommandItem[] = [
+    ...(all.length ? [{ id: 'compose', group: 'Actions', title: 'New message', subtitle: 'Choose which account sends it', icon: <PenSquare className="size-4" />, shortcut: 'C', keywords: 'compose write email', onSelect: newMessage }] : []),
+    ...(outbox.length ? [{ id: 'drafts', group: 'Go to', title: 'Drafts', subtitle: `${outbox.length} saved on this Mac`, icon: <FileText className="size-4" />, keywords: 'outbox unsent', onSelect: () => setPanel('drafts') }] : []),
     { id: 'all', group: 'Go to', title: 'All inboxes', icon: <Inbox className="size-4" />, onSelect: () => show({ accountId: null, labelId: 'INBOX' }) },
     ...all.map((a) => ({
       id: `go-${a.id}`,
@@ -309,6 +347,7 @@ export function App() {
     })),
     ...(all.length ? [{ id: 'sync', group: 'Actions', title: 'Sync all accounts', icon: <RefreshCw className="size-4" />, onSelect: () => void sync() }] : []),
     { id: 'accounts', group: 'Actions', title: 'Accounts', subtitle: 'Connect, reconnect or disconnect', icon: <Users className="size-4" />, keywords: 'gmail openinbox sign in', onSelect: () => setPanel('accounts') },
+    ...(current ? [{ id: 'reply', group: 'This message', title: 'Reply', subtitle: current.message.subject, icon: <Reply className="size-4" />, shortcut: 'R', onSelect: () => void reply('reply') }] : []),
     ...(current && !acting
       ? [
           ...(current.labels.includes('INBOX') && !current.labels.includes('TRASH')
@@ -347,13 +386,22 @@ export function App() {
           )}
         </div>
 
+        {all.length > 0 && (
+          <div className="px-3 pb-2">
+            <button type="button" onClick={newMessage} title="New message (C)" aria-label="New message" className="flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-accent text-[13px] font-semibold text-accent-foreground shadow-sm hover:opacity-90">
+              <PenSquare aria-hidden className="size-4" />
+              {!collapsed && 'New message'}
+            </button>
+          </div>
+        )}
+
         <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-2">
           {all.length > 0 && (
             <>
               {!collapsed && <h2 className="px-2 pb-1 pt-1 text-[11px] font-semibold uppercase tracking-wider text-text-muted">Mailboxes</h2>}
               <ul data-testid="mailboxes" className="space-y-0.5">
                 <li>
-                  <SideItem active={unified} onClick={() => show({ accountId: null, labelId: 'INBOX' })} icon={<Inbox className="size-4" />} label="All inboxes" collapsed={collapsed} />
+                  <SideItem active={unified} onClick={() => show({ accountId: null, labelId: 'INBOX' })} icon={<Inbox className="size-4" />} label="All inboxes" count={totalUnread} collapsed={collapsed} />
                 </li>
                 {all.map((a) => (
                   <li key={a.id}>
@@ -367,6 +415,7 @@ export function App() {
                       }
                       label={a.email}
                       warn={a.status === 'auth_expired'}
+                      count={unread[a.id]}
                       collapsed={collapsed}
                     />
                     {!collapsed && view.accountId === a.id && labels.length > 0 && (
@@ -386,6 +435,9 @@ export function App() {
         </div>
 
         <div className="space-y-0.5 border-t border-black/5 p-2 dark:border-white/5">
+          {outbox.length > 0 && (
+            <SideItem onClick={() => setPanel('drafts')} icon={<FileText className="size-4" />} label="Drafts" warn={unsent > 0} warnLabel="Some messages were not sent" count={outbox.length} collapsed={collapsed} />
+          )}
           <SideItem onClick={() => setPanel('accounts')} icon={<Users className="size-4" />} label="Accounts" warn={all.some((a) => a.status === 'auth_expired')} collapsed={collapsed} />
           <SideItem onClick={() => setPalette(true)} icon={<Search className="size-4" />} label="Go to & commands" hint="⌘K" collapsed={collapsed} />
           <SideItem onClick={() => setPanel('appearance')} icon={<Palette className="size-4" />} label="Appearance" collapsed={collapsed} />
@@ -442,17 +494,23 @@ export function App() {
           {problems.length > 0 && (
             <div className="mx-3 mt-3 flex items-start gap-2.5 rounded-xl border border-warning/30 bg-warning/10 px-3 py-2.5">
               <AlertTriangle aria-hidden className="mt-0.5 size-4 shrink-0 text-warning" />
-              <div className="min-w-0 flex-1">
-                <ul role="status" data-testid="sync-problems" className="space-y-1 text-[12.5px] leading-snug text-text-secondary">
-                  {problems.map((p) => (
-                    <li key={p.accountId}>
-                      {all.length > 1 && <span className="font-medium text-text-primary">{emailOf(p.accountId)}: </span>}
-                      {SYNC_TEXT[p.state as Exclude<SyncState, 'ok'>]}
-                    </li>
-                  ))}
-                </ul>
+              <div className="min-w-0 flex-1 text-[12.5px] leading-snug text-text-secondary">
+                {/* One line when several accounts have a problem; the per-account lines open on click. */}
+                <details open={problems.length === 1} className="group">
+                  <summary className={cn('cursor-pointer list-none font-medium text-text-primary marker:hidden', problems.length === 1 && 'hidden')}>
+                    {problems.length} accounts are not syncing <span className="font-normal text-text-muted group-open:hidden">· Show</span>
+                  </summary>
+                  <ul role="status" data-testid="sync-problems" className="space-y-1 group-open:mt-1">
+                    {problems.map((p) => (
+                      <li key={p.accountId}>
+                        {all.length > 1 && <span className="font-medium text-text-primary">{emailOf(p.accountId)}: </span>}
+                        {SYNC_TEXT[p.state as Exclude<SyncState, 'ok'>]}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
                 {expired && (
-                  <button type="button" onClick={() => setPanel('accounts')} className="-ml-1.5 mt-1.5 rounded-md px-1.5 py-0.5 font-semibold text-accent hover:bg-panel">
+                  <button type="button" onClick={() => setPanel('accounts')} className="-ml-1.5 mt-1 rounded-md px-1.5 py-0.5 text-[13px] font-semibold text-accent hover:bg-panel">
                     Reconnect…
                   </button>
                 )}
@@ -475,7 +533,17 @@ export function App() {
           ) : listError ? (
             <Empty icon={<AlertTriangle className="size-8" />} title="Could not load messages." text="Harbor Mail will try again on the next sync." />
           ) : messages === null || (syncing && messages.length === 0 && !filtered) ? (
-            <Empty title="Loading messages…" />
+            <ul aria-label="Loading messages…" role="status" className="animate-pulse py-1.5">
+              {[72, 56, 64, 48, 60].map((w) => (
+                <li key={w} className="mx-2 flex gap-3 px-3 py-[var(--row-py)]">
+                  <span className="mt-0.5 size-8 shrink-0 rounded-full bg-panel" />
+                  <span className="flex-1 space-y-2 py-1">
+                    <span className={cn('block h-3 rounded bg-panel', w > 60 ? 'w-2/5' : 'w-1/3')} />
+                    <span className={cn('block h-3 rounded bg-panel', w > 55 ? 'w-4/5' : 'w-3/5')} />
+                  </span>
+                </li>
+              ))}
+            </ul>
           ) : messages.length === 0 ? (
             <Empty
               icon={<MailOpen className="size-8" />}
@@ -525,7 +593,7 @@ export function App() {
       {/* ---------------- reader ---------------- */}
       <main aria-label="Reading pane" className="relative flex min-w-0 flex-1 flex-col bg-surface">
         {selected ? (
-          <Reader result={opened} onAction={(a) => void act(a)} acting={acting} actionError={actionError} dot={opened?.ok ? dotOf(opened.message.accountId) : ''} />
+          <Reader result={opened} onAction={(a) => void act(a)} onReply={(mode) => void reply(mode)} acting={acting} actionError={actionError} dot={opened?.ok ? dotOf(opened.message.accountId) : ''} toast={toast} />
         ) : (
           <>
             <div aria-hidden className="drag absolute inset-x-0 top-0 h-[var(--bar-h)]" />
@@ -563,6 +631,68 @@ export function App() {
       <Sheet open={panel === 'accounts'} onClose={closePanel} title="Accounts">
         <Accounts accounts={accounts} loadError={accountsError} onChange={setAccounts} dotOf={dotOf} />
       </Sheet>
+      <Sheet open={panel === 'drafts'} onClose={closePanel} title="Drafts">
+        <ul data-testid="drafts" className="divide-y divide-border px-2 py-2 text-[13px]">
+          {outbox.length === 0 && <li className="px-3 py-6 text-center text-text-muted">No drafts.</li>}
+          {outbox.map((o) => {
+            const problem = problemText(o, PROVIDER_NAMES[all.find((a) => a.id === o.accountId)?.provider ?? 'gmail'])
+            return (
+              <li key={o.id} className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={!isEditable(o)}
+                  onClick={() => {
+                    setPanel(null)
+                    setCompose(o)
+                  }}
+                  className="min-w-0 flex-1 rounded-lg px-3 py-2 text-left hover:bg-panel disabled:opacity-60"
+                >
+                  <span className="flex items-center gap-2">
+                    <span className="min-w-0 flex-1 truncate font-medium">{o.subject || '(no subject)'}</span>
+                    {o.state === 'failed' && <span className="shrink-0 rounded-full bg-danger/10 px-2 py-0.5 text-[11px] font-semibold text-danger">Not sent</span>}
+                    {o.state === 'unknown' && <span className="shrink-0 rounded-full bg-warning/15 px-2 py-0.5 text-[11px] font-semibold text-warning">Not confirmed</span>}
+                    {(o.state === 'queued' || o.state === 'sending') && <span className="shrink-0 text-[11px] text-text-muted">Sending…</span>}
+                  </span>
+                  <span className="block truncate text-[12px] text-text-muted">
+                    {o.to ? `To ${o.to}` : 'No recipient yet'}
+                    {o.accountId ? ` · from ${emailOf(o.accountId)}` : ''}
+                  </span>
+                  {problem && <span className="mt-0.5 block text-[12px] leading-snug text-text-secondary">{problem}</span>}
+                </button>
+                <button
+                  type="button"
+                  disabled={!isEditable(o)}
+                  aria-label={`Delete draft ${o.subject || '(no subject)'}`}
+                  title="Delete"
+                  onClick={() => {
+                    if (o.state !== 'draft' && !window.confirm('Delete this message? It was not confirmed as sent.')) return
+                    void window.mailpilot.deleteDraft(o.id).then(refreshOutbox, refreshOutbox)
+                  }}
+                  className="grid size-8 shrink-0 place-items-center rounded-lg text-text-secondary hover:bg-panel disabled:opacity-40"
+                >
+                  <Trash2 className="size-4" />
+                </button>
+              </li>
+            )
+          })}
+        </ul>
+      </Sheet>
+      <Compose
+        initial={compose}
+        accounts={all}
+        dotOf={dotOf}
+        onClose={() => {
+          setCompose(null)
+          setTimeout(refreshOutbox, 300) // after the closing form's last save
+        }}
+        onChange={refreshOutbox}
+        onSent={(item) => {
+          setCompose(null)
+          toast(`Sent from ${item.accountId ? emailOf(item.accountId) : 'your account'}`)
+          refreshOutbox()
+          void sync() // shows it in Sent and on its thread
+        }}
+      />
       <AppearanceSheet open={panel === 'appearance'} onClose={closePanel} ap={ap} />
       <ShortcutsSheet open={panel === 'shortcuts'} onClose={closePanel} />
 
@@ -581,7 +711,7 @@ export function App() {
   )
 }
 
-function SideItem({ active, onClick, icon, label, warn, hint, collapsed, small }: { active?: boolean; onClick(): void; icon?: ReactNode; label: string; warn?: boolean; hint?: string; collapsed: boolean; small?: boolean }) {
+function SideItem({ active, onClick, icon, label, warn, warnLabel = 'Sign-in expired', count, hint, collapsed, small }: { active?: boolean; onClick(): void; icon?: ReactNode; label: string; warn?: boolean; warnLabel?: string; count?: number; hint?: string; collapsed: boolean; small?: boolean }) {
   return (
     <button
       type="button"
@@ -597,7 +727,12 @@ function SideItem({ active, onClick, icon, label, warn, hint, collapsed, small }
     >
       {icon}
       {!collapsed && <span className="min-w-0 flex-1 truncate">{label}</span>}
-      {!collapsed && warn && <AlertTriangle aria-label="Sign-in expired" className="size-3.5 shrink-0 text-warning" />}
+      {!collapsed && warn && <AlertTriangle aria-label={warnLabel} className="size-3.5 shrink-0 text-warning" />}
+      {!collapsed && !!count && (
+        <span className="shrink-0 text-[12px] tabular-nums text-text-muted">
+          {count}
+        </span>
+      )}
       {!collapsed && hint && <kbd className="rounded border border-border px-1 text-[10px] text-text-muted">{hint}</kbd>}
     </button>
   )

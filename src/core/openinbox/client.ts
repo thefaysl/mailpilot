@@ -10,6 +10,8 @@ export interface HttpResponse {
   status: number
   headers: { getSetCookie(): string[] }
   json(): Promise<unknown>
+  /** Present on every real response; only file downloads use it. */
+  arrayBuffer?(): Promise<ArrayBuffer>
 }
 export type HttpFetch = (
   url: string,
@@ -91,7 +93,8 @@ export class OpenInboxClient {
     }
   }
 
-  private async call<S extends z.ZodType>(method: 'GET' | 'POST', path: string, schema: S, body?: unknown, retried = false): Promise<z.infer<S>> {
+  /** One request with the cookie jar and CSRF header; throws OpenInboxError for anything but a 2xx answer. */
+  private async request(method: 'GET' | 'POST' | 'DELETE', path: string, body?: unknown, retried = false): Promise<HttpResponse> {
     const headers: Record<string, string> = { accept: 'application/json' }
     const jar = Object.entries(this.cookies).map(([k, v]) => `${k}=${v}`)
     if (jar.length) headers.cookie = jar.join('; ')
@@ -108,13 +111,13 @@ export class OpenInboxClient {
       throw new OpenInboxError('network')
     }
     this.keep(res)
-    const json: unknown = await res.json().catch(() => null)
     if (!res.ok) {
-      const code = ErrorBody.safeParse(json).data?.error.code ?? ''
-      // A stale CSRF token: fetch a fresh one once and retry, as the OpenInbox web app does.
+      const code = ErrorBody.safeParse(await res.json().catch(() => null)).data?.error.code ?? ''
+      // A stale CSRF token: fetch a fresh one once and retry, as the OpenInbox web app does. (A csrf refusal means
+      // the request was not carried out, so repeating it cannot do anything twice.)
       if (res.status === 403 && code === 'csrf' && !retried && method !== 'GET') {
         await this.session()
-        return this.call(method, path, schema, body, true)
+        return this.request(method, path, body, true)
       }
       if (res.status === 401) throw new OpenInboxError(code === 'mfa_required' ? 'mfa_required' : 'unauthorized')
       if (res.status === 403 && (code === 'password_change_required' || code === 'csrf')) throw new OpenInboxError(code)
@@ -122,9 +125,28 @@ export class OpenInboxClient {
       if (res.status === 404) throw new OpenInboxError('not_found')
       throw new OpenInboxError(`http_${res.status}`)
     }
-    const parsed = schema.safeParse(json)
+    return res
+  }
+
+  private async call<S extends z.ZodType>(method: 'GET' | 'POST' | 'DELETE', path: string, schema: S, body?: unknown): Promise<z.infer<S>> {
+    const res = await this.request(method, path, body)
+    const parsed = schema.safeParse(await res.json().catch(() => null))
     if (!parsed.success) throw new OpenInboxError('bad_response')
     return parsed.data
+  }
+
+  /** A file download (attachments). */
+  async bytes(path: string): Promise<Uint8Array> {
+    const res = await this.request('GET', path)
+    try {
+      return new Uint8Array(await res.arrayBuffer!())
+    } catch {
+      throw new OpenInboxError('network') // the connection dropped mid-download
+    }
+  }
+
+  delete(path: string) {
+    return this.call('DELETE', path, z.unknown())
   }
 
   get<S extends z.ZodType>(path: string, schema: S) {

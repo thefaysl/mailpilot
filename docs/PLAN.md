@@ -19,7 +19,8 @@ Consequences:
 
 ## Rules for every phase
 
-1. One phase per branch. A phase is not started until the previous one is reviewed by Codex and accepted.
+1. One phase per branch. A phase is not started until the previous one is reviewed and accepted (by Codex through
+   P3c; from P4b, 2026-11-16, the owner dropped the Codex step and accepts a phase by testing it).
 2. Each phase ships `docs/phases/PN.md`: every acceptance criterion → exact command → expected output.
    Codex verifies by running those commands, not by reading claims.
 3. `pnpm verify` (lint + typecheck + unit tests + build) must pass at the end of every phase.
@@ -86,6 +87,10 @@ Outbox state machine (draft → queued → sending → sent | failed | unknown),
 archive/trash, drafts, on-demand attachments with path-traversal-safe filenames.
 Accept: test fails if UI shows "sent" before the provider returns an ID; network drop mid-send → "unknown", never
 "sent"; drafts/outbox survive a migration; malicious attachment names stay inside the attachments dir.
+P4b as built (2026-11-16, `docs/phases/P4b.md`): plain-text compose/reply/forward from any account (Gmail API;
+OpenInbox drafts-then-send), outbox and drafts, on-demand attachment download, plus a UX round the owner asked for
+(unread counts, loading states, folded sync banner). Left for later: attaching files to outgoing mail, rich text,
+signatures. From this stage on there is no Codex review step (owner's decision); phase docs keep command-level checks.
 
 ### 1.0 target (decided 2026-11-15)
 Harbor Mail 1.0 is for the owner and a few people, on macOS. Required: P3b, P3c, P4b, P6, P7 (signed + notarized,

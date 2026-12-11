@@ -2,6 +2,8 @@
 // have no provider-specific code paths. Extracted from two real shapes: Gmail (messages with labels, history IDs) and
 // OpenInbox (threads in folders, a /sync change counter). Portable: no Node, Electron or DOM.
 
+import type { OutgoingMessage } from './compose'
+
 /** One row in the message list: a Gmail message or an OpenInbox thread. */
 export interface MessageRecord {
   id: string
@@ -48,11 +50,26 @@ export interface SyncResult {
   deleted: number
 }
 
+/** A file attached to a message. `id` is stable for the message: a Gmail part id or an OpenInbox attachment id. */
+export interface AttachmentInfo {
+  id: string
+  /** As the sender named it: untrusted. The app derives a safe file name before writing anything. */
+  filename: string
+  mimeType: string
+  size: number
+}
+
 /** Raw (unsanitized) body. The app sanitizes it before storing or showing it. */
 export interface Body {
   html: string | null
   text: string | null
-  attachmentCount: number
+  attachments: AttachmentInfo[]
+}
+
+export interface AttachmentData {
+  filename: string
+  mimeType: string
+  data: Uint8Array
 }
 
 export type ProviderAction = 'read' | 'unread' | 'star' | 'unstar' | 'archive' | 'trash' | 'untrash'
@@ -62,6 +79,13 @@ export interface MailSession {
   body(id: string): Promise<Body>
   /** Changes the item at the provider; resolves with its labels as the provider reports them afterwards. */
   act(id: string, action: ProviderAction): Promise<string[]>
+  /** Downloads one attachment of an item, on demand. */
+  attachment(id: string, attachmentId: string): Promise<AttachmentData>
+  /**
+   * Sends a message from this account. Resolves with the provider's id for it only once the provider accepted it.
+   * Rejects with a SendError (../compose) that says whether the message may have gone out anyway.
+   */
+  send(message: OutgoingMessage): Promise<{ id: string }>
 }
 
 /**

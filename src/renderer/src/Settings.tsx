@@ -57,6 +57,9 @@ export function AppearanceSheet({ open, onClose, ap }: { open: boolean; onClose(
 
 const SHORTCUTS: [string, string][] = [
   ['J / K', 'Next / previous message'],
+  ['C', 'New message'],
+  ['R / A / F', 'Reply / reply all / forward'],
+  ['⌘Enter', 'Send (while writing)'],
   ['E', 'Archive'],
   ['#', 'Move to Trash'],
   ['S', 'Star / unstar'],

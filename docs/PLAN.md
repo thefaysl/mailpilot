@@ -20,8 +20,8 @@ Consequences:
 ## Rust rewrite (decided 2026-12-10)
 
 The owner decided to rewrite the app in Rust (Tauri + Leptos) with a new UI. The stages and decisions are in
-`docs/RUST.md`. The remaining Electron stages (P6, P7) move into the Rust plan; the Electron app stays in use until
-the Rust app reaches parity.
+`docs/RUST.md`. The remaining Electron stages (P6, P7) move into the Rust plan. The Rust app is the daily app since
+2026-12-10; the Electron app stays as a fallback.
 
 ## Rules for every phase
 

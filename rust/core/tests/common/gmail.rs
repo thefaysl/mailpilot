@@ -163,7 +163,13 @@ impl State {
             ["", "profile"] => (200, json!({ "emailAddress": "owner@example.com", "historyId": self.history_id.to_string() })),
             ["", "labels"] => (200, body_of("gmail/labels.list")),
             ["", "messages"] => {
-                let mut all: Vec<&Value> = self.messages.iter().collect();
+                // `q`: every word somewhere in the message, as a stand-in for Gmail's search (bodies included).
+                let words: Vec<String> = q("q").unwrap_or("").to_lowercase().split_whitespace().map(String::from).collect();
+                let mut all: Vec<&Value> = self
+                    .messages
+                    .iter()
+                    .filter(|m| words.iter().all(|w| m.to_string().to_lowercase().contains(w)))
+                    .collect();
                 all.sort_by_key(|m| std::cmp::Reverse(m["internalDate"].as_str().unwrap().parse::<u64>().unwrap()));
                 let start: usize = q("pageToken").map_or(0, |t| t.parse().unwrap());
                 let size: usize = q("maxResults").map_or(100, |t| t.parse().unwrap());

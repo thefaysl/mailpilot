@@ -228,6 +228,14 @@ impl<H: Http, T: TokenSource> GmailClient<H, T> {
         self.call(Method::Get, "/messages", &params, None).await
     }
 
+    /// Gmail's own query syntax; Spam and Trash are left out by default.
+    pub async fn search_messages(&self, query: &str, page: Option<&str>, max: usize) -> Result<MessageList, ProviderError> {
+        let max = max.to_string();
+        let mut params = vec![("q", query), ("maxResults", max.as_str())];
+        params.extend(page.map(|p| ("pageToken", p)));
+        self.call(Method::Get, "/messages", &params, None).await
+    }
+
     async fn message(&self, id: &str, params: &[(&str, &str)]) -> Result<Message, ProviderError> {
         self.call(Method::Get, &format!("/messages/{}", encode(id)), params, None).await
     }

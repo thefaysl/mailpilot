@@ -18,6 +18,9 @@ const COMMANDS: &[&str] = &[
     "send_draft",
     "delete_draft",
     "reply_draft",
+    "search_saved",
+    "search_account",
+    "rebuild_cache",
 ];
 /// The Desktop client ID and its secret, both non-confidential for installed apps per Google. Nothing else is read.
 const GOOGLE: [&str; 2] = ["MAILPILOT_GOOGLE_CLIENT_ID", "MAILPILOT_GOOGLE_CLIENT_SECRET"];

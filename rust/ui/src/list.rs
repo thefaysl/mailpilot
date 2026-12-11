@@ -1,7 +1,7 @@
 //! The message list as a timetable: day headings, one time column, the account as a flag stripe plus its name.
 use crate::icons::{self, Icon};
 use crate::state::{Filter, Key, Sheet, State};
-use harbor_core::api::{MessageSummary, SyncState};
+use harbor_core::api::{Failure, MessageSummary, SyncState};
 use leptos::prelude::*;
 
 const MONTHS: [&str; 12] = [
@@ -90,7 +90,7 @@ fn Row(state: State, key: Key) -> impl IntoView {
             let (current, pick) = (current.clone(), pick.clone());
             let flag = state.flag(&account);
             // The account name only matters where several accounts share the list.
-            let name = (state.view.get().account.is_none()).then(|| state.short_name(&account));
+            let name = (state.view.get().account.is_none() || state.search.get().is_some()).then(|| state.short_name(&account));
             view! {
                 <button
                     type="button"
@@ -119,6 +119,37 @@ fn Row(state: State, key: Key) -> impl IntoView {
                     </span>
                 </button>
             }
+        })
+    }
+}
+
+fn unsearched(failure: Failure) -> &'static str {
+    match failure {
+        Failure::Offline => "offline, saved mail only",
+        Failure::AuthExpired => "sign-in expired, saved mail only",
+        Failure::NotFound => "this server cannot search, saved mail only",
+        Failure::RateLimited => "the server asked us to slow down",
+        _ => "search failed, saved mail only",
+    }
+}
+
+/// What the search is doing, and which accounts it could not reach.
+#[component]
+fn Searched(state: State) -> impl IntoView {
+    move || {
+        let search = state.search.get()?;
+        let count = state.messages.with(|m| m.as_ref().map_or(0, Vec::len));
+        let said = match (search.pending, count) {
+            (1.., _) => "Searching your accounts…".to_string(),
+            (_, 0) => "No mail matches.".to_string(),
+            (_, 1) => "1 match".to_string(),
+            (_, n) => format!("{n} matches"),
+        };
+        Some(view! {
+            <p class="searched" role="status">
+                {said}
+                {search.failed.iter().map(|(account, failure)| view! { <span class="each">{format!("{}: {}", state.short_name(account), unsearched(*failure))}</span> }).collect_view()}
+            </p>
         })
     }
 }
@@ -170,6 +201,9 @@ fn Banner(state: State) -> impl IntoView {
 #[component]
 pub fn List(state: State) -> impl IntoView {
     let title = move || {
+        if state.search.with(Option::is_some) {
+            return "Search".into();
+        }
         let view = state.view.get();
         let folder = match view.label.as_str() {
             "INBOX" => None,
@@ -198,7 +232,12 @@ pub fn List(state: State) -> impl IntoView {
     };
     // Filters what is loaded; search across all mail is a later stage.
     let items = Memo::new(move |_| {
-        let needle = state.query.get().trim().to_lowercase();
+        // Search results are not filtered again: a match may be in text the list does not show.
+        let needle = if state.search.with(Option::is_some) {
+            String::new()
+        } else {
+            state.query.get().trim().to_lowercase()
+        };
         state.messages.with(|l| {
             let Some(list) = l else { return Vec::new() };
             if needle.is_empty() {
@@ -224,11 +263,24 @@ pub fn List(state: State) -> impl IntoView {
                 </div>
                 <label class="find">
                     <Icon d=icons::SEARCH />
-                    <span class="sr">"Filter this list by sender or subject"</span>
-                    <input id="find" type="search" placeholder="Filter this list" autocomplete="off" spellcheck="false" bind:value=state.query />
+                    <span class="sr">"Filter this list, or press Enter to search all mail"</span>
+                    <input id="find" type="search" placeholder="Filter, or Enter to search" autocomplete="off" spellcheck="false" maxlength="200" bind:value=state.query
+                        on:input=move |ev| {
+                            if event_target_value(&ev).is_empty() {
+                                state.end_search();
+                            }
+                        }
+                        on:keydown=move |ev| {
+                            if ev.key() == "Enter" {
+                                ev.prevent_default();
+                                state.search_all();
+                            }
+                        }
+                    />
                     <kbd aria-hidden="true">"/"</kbd>
                 </label>
-                <div class="filters" role="group" aria-label="Filters">
+                <Searched state=state />
+                <div class="filters" role="group" aria-label="Filters" class:hidden=move || state.search.with(Option::is_some)>
                     {tab(Filter::All, "All")}
                     {tab(Filter::Unread, "Unread")}
                     {tab(Filter::Starred, "Starred")}
@@ -237,6 +289,9 @@ pub fn List(state: State) -> impl IntoView {
             <div class="scroll">
                 <Banner state=state />
                 {move || {
+                    if state.search.with(Option::is_some) {
+                        return None;
+                    }
                     let accounts = state.accounts.get();
                     let messages = state.messages.with(|m| m.as_ref().map(Vec::len));
                     // An empty cache while the first sync runs is not an empty mailbox.
@@ -263,8 +318,8 @@ pub fn List(state: State) -> impl IntoView {
                         _ => None,
                     }
                 }}
-                {move || (!state.query.get().trim().is_empty() && items.with(Vec::is_empty)).then(|| view! {
-                    <div class="empty"><strong>"No match in this list."</strong><span>"Only loaded mail is searched."</span></div>
+                {move || (state.search.with(Option::is_none) && !state.query.get().trim().is_empty() && items.with(Vec::is_empty)).then(|| view! {
+                    <div class="empty"><strong>"No match in this list."</strong><span>"Press Enter to search all mail."</span></div>
                 })}
                 <ul data-testid="messages">
                     <For
@@ -276,6 +331,9 @@ pub fn List(state: State) -> impl IntoView {
                         }
                     />
                 </ul>
+                {move || state.search.with(|s| s.as_ref().is_some_and(|s| s.pending == 0 && !s.more.is_empty())).then(|| view! {
+                    <div class="more"><button type="button" class="secondary" on:click=move |_| state.search_more()>"Show more results"</button></div>
+                })}
             </div>
         </section>
     }

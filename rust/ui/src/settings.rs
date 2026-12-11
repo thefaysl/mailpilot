@@ -60,7 +60,7 @@ pub fn Appearance(state: State) -> impl IntoView {
     }
 }
 
-const KEYS: [(&str, &str); 13] = [
+const KEYS: [(&str, &str); 15] = [
     ("J / K", "Next / previous message"),
     ("C", "New message"),
     ("R / A / F", "Reply / reply all / forward"),
@@ -69,7 +69,9 @@ const KEYS: [(&str, &str); 13] = [
     ("#", "Move to Trash"),
     ("S", "Star / unstar"),
     ("U", "Mark read / unread"),
+    ("Z", "Restore from Trash"),
     ("/", "Filter the list"),
+    ("Enter", "Search all mail (in the filter field)"),
     ("⌘K", "Go to accounts, actions and settings"),
     ("⌘\\", "Show / hide the sidebar"),
     ("Esc", "Close a sheet"),

@@ -165,6 +165,16 @@ pub struct MessageState {
 
 pub type OpenMessageResult = Result<OpenedMessage, Failure>;
 pub type ActionResult = Result<MessageState, Failure>;
+/// One page of one account's server search.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SearchPage {
+    pub messages: Vec<MessageSummary>,
+    /// Asks for the following, older page.
+    pub next: Option<String>,
+}
+
+pub type SearchResult = Result<SearchPage, Failure>;
 /// The saved file's name.
 pub type SaveAttachmentResult = Result<String, Failure>;
 

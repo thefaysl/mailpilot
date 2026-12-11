@@ -310,3 +310,50 @@ fn openinbox_an_empty_success_answer_to_2fa_or_an_action_is_still_a_success() {
     };
     assert!(block_on(s.act(&id.to_string(), Action::Star)).unwrap().contains(&"STARRED".to_string()));
 }
+
+#[test]
+fn gmail_search_returns_the_matches_with_their_labels_and_changes_no_cache() {
+    let g = FakeGmail::new();
+    let mut hidden = clone_message(&metadata(1), 80);
+    hidden["bodyText"] = json!("a pelican in the body only");
+    let id = hidden["id"].as_str().unwrap().to_string();
+    g.state().add(hidden);
+    let found = block_on(g.session().search("pelican", None, 50)).unwrap().records;
+    assert_eq!(found.iter().map(|m| m.id.as_str()).collect::<Vec<_>>(), [id.as_str()]);
+    assert!(!found[0].label_ids.is_empty());
+    assert!(block_on(g.session().search("no-such-word", None, 50)).unwrap().records.is_empty());
+    // Pages: each asks for the next, none repeats, and the last one says so.
+    let (mut seen, mut page) = (Vec::new(), None::<String>);
+    loop {
+        let answer = block_on(g.session().search("a", page.as_deref(), 2)).unwrap();
+        assert!(answer.records.len() <= 2);
+        seen.extend(answer.records.into_iter().map(|m| m.id));
+        page = answer.next;
+        if page.is_none() {
+            break;
+        }
+    }
+    assert!(seen.len() > 2);
+    assert_eq!(seen.iter().collect::<HashSet<_>>().len(), seen.len());
+}
+
+#[test]
+fn openinbox_search_returns_only_owned_mailboxes_and_says_when_the_server_cannot_search() {
+    let o = FakeOpenInbox::new();
+    // One lock at a time: two `state()` guards in one statement block each other.
+    let first = o.state().mailbox_id(0);
+    let second = o.state().mailbox_id(1);
+    let mine = o.state().add_thread(first, 1);
+    let other = o.state().add_thread(second, 1);
+    o.state().change_thread(mine, "subject", json!("pelican report"));
+    o.state().change_thread(other, "subject", json!("pelican invoice"));
+    let mut session = o.session(EMAIL);
+    session.exclude = HashSet::from([second.to_string()]);
+    let answer = block_on(session.search("pelican", None, 50)).unwrap();
+    assert!(answer.next.is_none());
+    let found = answer.records;
+    assert_eq!(found.iter().map(|m| m.id.clone()).collect::<Vec<_>>(), [mine.to_string()]);
+    assert!(found[0].label_ids.contains(&"INBOX".to_string()));
+    o.state().no_search = true;
+    assert_eq!(block_on(session.search("pelican", None, 50)).unwrap_err(), ProviderError::NotFound);
+}

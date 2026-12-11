@@ -19,7 +19,7 @@ const ACCOUNTS: [(&str, ProviderType); 4] = [
 
 /// (account, from, subject, preview, minutes ago, unread, starred, attachment)
 #[allow(clippy::type_complexity)]
-const MAIL: [(usize, &str, &str, &str, i64, bool, bool, &str); 13] = [
+const MAIL: [(usize, &str, &str, &str, i64, bool, bool, &str); 14] = [
     (
         3,
         "Parcel updates <dispatch@example.com>",
@@ -150,7 +150,26 @@ const MAIL: [(usize, &str, &str, &str, i64, bool, bool, &str); 13] = [
         false,
         "invoice-118.pdf",
     ),
+    (
+        3,
+        "Studio Elm <hello@example.com>",
+        "The pelican sketch from last year",
+        "Here is the first drawing of the sign.",
+        500_000,
+        false,
+        false,
+        "",
+    ),
 ];
+
+/// Not in the cached window: only the provider's search finds it.
+const SERVER_ONLY: usize = 13;
+
+fn words_match(i: usize, query: &str) -> bool {
+    let m = MAIL[i];
+    let all = format!("{} {} {}", m.1, m.2, m.3).to_lowercase();
+    query.to_lowercase().split_whitespace().all(|w| all.contains(w))
+}
 
 struct State {
     labels: Vec<Vec<String>>,
@@ -310,6 +329,13 @@ async fn pause(ms: i32) {
     let _ = wasm_bindgen_futures::JsFuture::from(promise).await;
 }
 
+/// `?slow_search=<query>` makes that one search answer late.
+async fn slow_search(query: &str) {
+    if param("slow_search").as_deref() == Some(query) {
+        pause(900).await;
+    }
+}
+
 fn ok<T: serde::Serialize>(v: T) -> Result<Value, String> {
     serde_json::to_value(v).map_err(|e| e.to_string())
 }
@@ -322,7 +348,7 @@ pub async fn call(command: &str, args: Value) -> Result<Value, String> {
     match command {
         "app_info" => ok(AppInfo {
             app_version: "0.1.0".into(),
-            schema_version: 4,
+            schema_version: 5,
             fts5: true,
         }),
         "list_accounts" | "check_accounts" => ok(accounts()),
@@ -331,7 +357,9 @@ pub async fn call(command: &str, args: Value) -> Result<Value, String> {
             ok(accounts()
                 .into_iter()
                 .map(|a| SyncStatus {
-                    state: if a.status == AccountStatus::AuthExpired {
+                    state: if scenario == "offline" {
+                        SyncState::Offline
+                    } else if a.status == AccountStatus::AuthExpired {
                         SyncState::AuthExpired
                     } else {
                         SyncState::Ok
@@ -351,7 +379,7 @@ pub async fn call(command: &str, args: Value) -> Result<Value, String> {
             }
             STATE.with_borrow(|s| {
                 ok((0..MAIL.len())
-                    .filter(|i| visible_in(&s.labels[*i], &q.label_id))
+                    .filter(|i| *i != SERVER_ONLY && visible_in(&s.labels[*i], &q.label_id))
                     .map(|i| summary(i, &s.labels[i]))
                     .filter(|m| q.account_id.as_ref().is_none_or(|a| *a == m.account_id) && (!q.unread_only || m.unread) && (!q.starred_only || m.starred))
                     .collect::<Vec<_>>())
@@ -367,6 +395,8 @@ pub async fn call(command: &str, args: Value) -> Result<Value, String> {
                 })
                 .collect::<Vec<_>>())
         }),
+        // `?scenario=offline`: the saved list shows; nothing that needs the server works.
+        "open_message" if scenario == "offline" => ok::<OpenMessageResult>(Err(Failure::Offline)),
         "open_message" => {
             let i = index(&args);
             // `?slow=<n>` makes one message answer late (an earlier selection must not replace the current one).
@@ -397,6 +427,8 @@ pub async fn call(command: &str, args: Value) -> Result<Value, String> {
             });
             ok(opened)
         }
+        "message_action" if scenario == "offline" => ok::<ActionResult>(Err(Failure::Offline)),
+        "message_action" if param("fail").as_deref() == Some("message_action") => ok::<ActionResult>(Err(Failure::Offline)),
         "message_action" => {
             pause(450).await;
             let i = index(&args);
@@ -436,6 +468,39 @@ pub async fn call(command: &str, args: Value) -> Result<Value, String> {
             ok(())
         }),
         "save_attachment" => ok::<SaveAttachmentResult>(Ok("notes-v3.pdf".into())),
+        "search_saved" => {
+            let query = args["query"].as_str().unwrap_or_default().to_string();
+            slow_search(&query).await;
+            STATE.with_borrow(|s| {
+                ok((0..MAIL.len())
+                    .filter(|i| *i != SERVER_ONLY && words_match(*i, &query) && !s.labels[*i].iter().any(|l| l == "TRASH"))
+                    .map(|i| summary(i, &s.labels[i]))
+                    .collect::<Vec<_>>())
+            })
+        }
+        // `?search=failed`: the second account cannot be reached.
+        "search_account" => {
+            let query = args["query"].as_str().unwrap_or_default().to_string();
+            slow_search(&query).await;
+            pause(250).await;
+            let account = args["accountId"].as_str().unwrap_or_default().to_string();
+            if param("search").as_deref() == Some("failed") && account == account_id(1) {
+                return ok::<SearchResult>(Err(Failure::Offline));
+            }
+            // `?page_size=<n>`: the account's matches come n at a time.
+            let size = param("page_size").and_then(|n| n.parse::<usize>().ok()).unwrap_or(50);
+            let from = args["page"].as_str().and_then(|p| p.parse::<usize>().ok()).unwrap_or(0);
+            STATE.with_borrow(|s| {
+                let all: Vec<usize> = (0..MAIL.len())
+                    .filter(|i| words_match(*i, &query) && account == account_id(MAIL[*i].0))
+                    .collect();
+                ok::<SearchResult>(Ok(SearchPage {
+                    messages: all.iter().skip(from).take(size).map(|i| summary(*i, &s.labels[*i])).collect(),
+                    next: (from + size < all.len()).then(|| (from + size).to_string()),
+                }))
+            })
+        }
+        "rebuild_cache" => ok(()),
         _ => Err(json!({ "unknown": command }).to_string()),
     }
 }

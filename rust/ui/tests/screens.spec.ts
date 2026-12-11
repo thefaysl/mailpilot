@@ -240,3 +240,128 @@ test('in the command box an account is marked by a thin stripe', async ({ page }
   const stripe = page.getByRole('option', { name: 'work@example.com' }).locator('.flag')
   expect((await stripe.boundingBox())!.width).toBeLessThan(6)
 })
+
+const title = (page: Page) => page.getByRole('heading', { level: 1 })
+async function search(page: Page, words: string) {
+  await page.getByRole('searchbox').fill(words)
+  await page.getByRole('searchbox').press('Enter')
+}
+
+test('Enter searches all mail: saved matches first, then older mail from the server, which opens', async ({ page }) => {
+  await start(page, '?hold=search_account')
+  await search(page, 'elm')
+  await expect(title(page)).toHaveText('Search')
+  await expect(rows(page)).toHaveCount(1)
+  await expect(page.getByText('Searching your accounts…')).toBeVisible()
+  await start(page)
+  await search(page, 'elm')
+  await expect(rows(page)).toHaveCount(2)
+  await expect(page.getByText('2 matches')).toBeVisible()
+  await open(page, 'pelican sketch')
+  await expect(subject(page)).toHaveText('The pelican sketch from last year')
+  await page.keyboard.press('Escape')
+  await expect(title(page)).toHaveText('All inboxes')
+  await expect(rows(page)).toHaveCount(13)
+  await expect(page.getByRole('searchbox')).toHaveValue('')
+})
+
+test('an account that cannot be searched is named, and the other results stay', async ({ page }) => {
+  await start(page, '?search=failed')
+  await search(page, 'elm')
+  await expect(page.getByRole('status').filter({ hasText: 'work: offline' })).toBeVisible()
+  await expect(rows(page)).toHaveCount(2)
+})
+
+test('a late answer of an old search does not replace the new one', async ({ page }) => {
+  await start(page, '?slow_search=elm')
+  await search(page, 'elm')
+  await search(page, 'parcel')
+  await expect(rows(page)).toHaveCount(1)
+  await page.waitForTimeout(1500)
+  await expect(rows(page)).toHaveCount(1)
+  await expect(rows(page).first()).toContainText('Parcel updates')
+})
+
+test('a search result moved to Trash leaves the results, and an archived one stays', async ({ page }) => {
+  await start(page)
+  await search(page, 'elm')
+  await expect(rows(page)).toHaveCount(2)
+  await open(page, 'quote for the shop sign')
+  await expect(subject(page)).toBeVisible()
+  await page.keyboard.press('e')
+  await expect(page.getByText('Archived')).toBeVisible()
+  await expect(rows(page)).toHaveCount(2)
+  await page.keyboard.press('#')
+  await expect(rows(page)).toHaveCount(1)
+})
+
+test('every change to a message has a key', async ({ page }) => {
+  await start(page)
+  await open(page, 'Your monthly statement is ready')
+  await expect(subject(page)).toBeVisible()
+  for (const [key, said] of [['u', 'Marked unread'], ['u', 'Marked read'], ['s', 'Starred'], ['s', 'Unstarred'], ['e', 'Archived']]) {
+    await page.keyboard.press(key)
+    // In the toasts only: the list has a filter that is also called "Starred".
+    await expect(page.locator('.toasts').getByText(said, { exact: true })).toBeVisible()
+  }
+  await open(page, 'Updated delivery address')
+  await expect(subject(page)).toHaveText('Updated delivery address')
+  await page.keyboard.press('#')
+  await expect(page.getByText('Moved to Trash', { exact: true })).toBeVisible()
+  await page.getByRole('navigation').getByRole('button', { name: 'Trash', exact: true }).click()
+  await open(page, 'Updated delivery address')
+  await expect(subject(page)).toBeVisible()
+  await page.keyboard.press('z')
+  await expect(page.getByText('Restored from Trash', { exact: true })).toBeVisible()
+})
+
+test('Rebuild mail cache asks first and says what stays', async ({ page }) => {
+  await start(page)
+  await page.getByRole('navigation').getByRole('button', { name: 'Accounts', exact: true }).click()
+  await page.getByRole('button', { name: 'Rebuild mail cache' }).click()
+  const question = page.getByRole('dialog', { name: 'Rebuild the mail cache?' })
+  await expect(question).toContainText('Accounts, drafts and settings stay')
+  await page.waitForTimeout(300)
+  await question.getByRole('button', { name: 'Rebuild', exact: true }).click()
+  await expect(page.getByText('Saved mail is downloading again')).toBeVisible()
+})
+
+test('offline: the saved list stays, and the screens say what did not happen', async ({ page }) => {
+  await start(page, '?scenario=offline')
+  await expect(page.getByRole('status').filter({ hasText: 'Offline. Saved mail is shown.' })).toBeVisible()
+  await expect(rows(page)).toHaveCount(13)
+  await open(page, 'Delivery window confirmed')
+  await expect(page.getByRole('alert')).toContainText('You are offline')
+  await expect(rows(page).first()).toHaveClass(/unread/)
+})
+
+test('a lost connection during a change leaves the message as it was and says so', async ({ page }) => {
+  await start(page, '?fail=message_action')
+  await open(page, 'Your monthly statement is ready')
+  await expect(subject(page)).toBeVisible()
+  await page.keyboard.press('e')
+  await expect(page.getByRole('alert')).toContainText('Offline. The change was not confirmed.')
+  await expect(rows(page)).toHaveCount(13)
+  await expect(page.locator('.toasts').getByText('Archived')).toHaveCount(0)
+})
+
+test('Show more results fetches the next page of an account until there is none', async ({ page }) => {
+  await start(page, '?page_size=1')
+  await search(page, 'elm')
+  // The saved quote and, as the first server page of that account, the same quote.
+  await expect(page.getByText('1 match', { exact: true })).toBeVisible()
+  const more = page.getByRole('button', { name: 'Show more results' })
+  await more.click()
+  await expect(rows(page)).toHaveCount(2)
+  await expect(rows(page).filter({ hasText: 'pelican sketch' })).toHaveCount(1)
+  await expect(more).toHaveCount(0)
+})
+
+test('a new search drops the pages of the old one', async ({ page }) => {
+  await start(page, '?page_size=1')
+  await search(page, 'elm')
+  await expect(page.getByRole('button', { name: 'Show more results' })).toBeVisible()
+  await search(page, 'parcel')
+  await expect(page.getByText('1 match', { exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: 'Show more results' })).toHaveCount(0)
+})

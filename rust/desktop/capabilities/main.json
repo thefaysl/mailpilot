@@ -23,6 +23,9 @@
     "allow-send-draft",
     "allow-delete-draft",
     "allow-reply-draft",
+    "allow-search-saved",
+    "allow-search-account",
+    "allow-rebuild-cache",
     "core:window:allow-start-dragging",
     "core:app:allow-set-app-theme"
   ]

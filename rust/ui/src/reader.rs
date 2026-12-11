@@ -96,7 +96,7 @@ fn Toolbar(state: State) -> impl IntoView {
                         {reply(ReplyMode::Forward, icons::FORWARD, "Forward", "F", "wide")}
                         <span class="sep" aria-hidden="true"></span>
                         {if trash {
-                            Some(tool(Action::Untrash, icons::RESTORE, "Restore", "", "").into_any())
+                            Some(tool(Action::Untrash, icons::RESTORE, "Restore", "Z", "").into_any())
                         } else {
                             inbox.then(|| tool(Action::Archive, icons::ARCHIVE, "Archive", "E", "").into_any())
                         }}

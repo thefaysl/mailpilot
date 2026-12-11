@@ -4,7 +4,7 @@ use super::client::OpenInboxClient;
 use crate::compose::{OutgoingMessage, SendError};
 use crate::http::{Http, encode};
 use crate::provider::{
-    Action, AttachmentData, AttachmentInfo, Body, Changes, Folder, MailSession, MessageRecord, ProviderError, SyncKind, SyncResult, SyncStore,
+    Action, AttachmentData, AttachmentInfo, Body, Changes, Folder, Found, MailSession, MessageRecord, ProviderError, SyncKind, SyncResult, SyncStore,
 };
 use serde::{Deserialize, Deserializer};
 use serde_json::json;
@@ -296,6 +296,31 @@ pub async fn sync_openinbox<H: Http>(
     Ok(SyncResult { kind, upserted, deleted: 0 })
 }
 
+#[derive(Deserialize)]
+struct SearchAnswer {
+    threads: Vec<Thread>,
+}
+
+/// The server searches every mailbox the login can see; only the ones this login syncs are returned.
+async fn search_openinbox<H: Http>(
+    client: &OpenInboxClient<H>,
+    query: &str,
+    exclude: &HashSet<String>,
+    limit: usize,
+) -> Result<Vec<MessageRecord>, ProviderError> {
+    let mailboxes: Vec<Mailbox> = client.get("/mailboxes").await?;
+    let found: SearchAnswer = client.get(&format!("/search?q={}", encode(query))).await?;
+    Ok(found
+        .threads
+        .iter()
+        .filter_map(|t| {
+            let mailbox = mailboxes.iter().find(|m| m.id == t.mailbox_id && !exclude.contains(&m.id.to_string()))?;
+            Some(to_record(t, &mailbox.address))
+        })
+        .take(limit)
+        .collect())
+}
+
 fn attachment_info(a: &FileRef) -> AttachmentInfo {
     AttachmentInfo {
         id: a.id.to_string(),
@@ -433,6 +458,17 @@ impl<H: Http> MailSession for OpenInboxSession<H> {
 
     async fn body(&self, id: &str) -> Result<Body, ProviderError> {
         thread_body(&self.client, id).await
+    }
+
+    /// The server answers with its newest matches only (at most 50) and has no next page.
+    async fn search(&self, query: &str, page: Option<&str>, limit: usize) -> Result<Found, ProviderError> {
+        if page.is_some() {
+            return Ok(Found::default());
+        }
+        Ok(Found {
+            records: search_openinbox(&self.client, query, &self.exclude, limit).await?,
+            next: None,
+        })
     }
 
     async fn act(&self, id: &str, action: Action) -> Result<Vec<String>, ProviderError> {

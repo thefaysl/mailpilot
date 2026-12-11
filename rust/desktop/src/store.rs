@@ -1,7 +1,7 @@
 //! SQLite side of the mail cache. Every query is scoped by account_id: provider ids are not globally unique.
 use crate::db::Db;
 use harbor_core::api::{AttachmentInfo, LabelSummary, MessageQuery, MessageSummary, UnreadCount};
-use harbor_core::provider::{Changes, StoreError, SyncStore};
+use harbor_core::provider::{Changes, MessageRecord, StoreError, SyncStore};
 use rusqlite::{Connection, OptionalExtension, Row, named_params, params};
 
 /// The cache behind every provider's sync, scoped to one account.
@@ -42,22 +42,7 @@ fn apply(db: &mut Connection, account: &str, c: Changes) -> rusqlite::Result<()>
         )?;
     }
     for m in &c.upserts {
-        tx.execute(
-            "INSERT INTO email_messages (account_id, provider_message_id, provider_thread_id, from_header, to_header, cc_header,
-               subject, snippet, received_at, unread, starred)
-             VALUES (:a, :id, :thread, :from, :to, :cc, :subject, :snippet, :date, :unread, :starred)
-             ON CONFLICT (account_id, provider_message_id) DO UPDATE SET
-               provider_thread_id = excluded.provider_thread_id, from_header = excluded.from_header, to_header = excluded.to_header,
-               cc_header = excluded.cc_header, subject = excluded.subject, snippet = excluded.snippet,
-               received_at = excluded.received_at, unread = excluded.unread, starred = excluded.starred,
-               -- A thread that got a newer message (OpenInbox) has a stale cached body: drop it so it is read again.
-               body_html = CASE WHEN excluded.received_at > email_messages.received_at THEN NULL ELSE email_messages.body_html END,
-               body_text = CASE WHEN excluded.received_at > email_messages.received_at THEN NULL ELSE email_messages.body_text END,
-               attachment_count = CASE WHEN excluded.received_at > email_messages.received_at THEN NULL ELSE email_messages.attachment_count END",
-            named_params! {":a": account, ":id": m.id, ":thread": m.thread_id, ":from": m.from, ":to": m.to, ":cc": m.cc,
-            ":subject": m.subject, ":snippet": m.snippet, ":date": m.date, ":unread": m.unread, ":starred": m.starred},
-        )?;
-        set_labels(&tx, account, &m.id, &m.label_ids)?;
+        upsert(&tx, account, m, false)?;
     }
     for id in &c.deletes {
         delete_message(&tx, account, id)?;
@@ -65,7 +50,7 @@ fn apply(db: &mut Connection, account: &str, c: Changes) -> rusqlite::Result<()>
     if let Some(keep) = &c.keep_only {
         let keep = serde_json::to_string(keep).expect("a list of strings");
         tx.execute(
-            "DELETE FROM email_messages WHERE account_id = ? AND provider_message_id NOT IN (SELECT value FROM json_each(?))",
+            "DELETE FROM email_messages WHERE account_id = ? AND search_only = 0 AND provider_message_id NOT IN (SELECT value FROM json_each(?))",
             params![account, keep],
         )?;
     }
@@ -74,6 +59,36 @@ fn apply(db: &mut Connection, account: &str, c: Changes) -> rusqlite::Result<()>
          ON CONFLICT (account_id) DO UPDATE SET cursor = excluded.cursor, last_sync_at = excluded.last_sync_at",
         params![account, c.cursor],
     )?;
+    tx.commit()
+}
+
+fn upsert(db: &Connection, account: &str, m: &MessageRecord, found: bool) -> rusqlite::Result<()> {
+    db.execute(
+        "INSERT INTO email_messages (account_id, provider_message_id, provider_thread_id, from_header, to_header, cc_header,
+           subject, snippet, received_at, unread, starred, search_only)
+         VALUES (:a, :id, :thread, :from, :to, :cc, :subject, :snippet, :date, :unread, :starred, :found)
+         ON CONFLICT (account_id, provider_message_id) DO UPDATE SET
+           provider_thread_id = excluded.provider_thread_id, from_header = excluded.from_header, to_header = excluded.to_header,
+           cc_header = excluded.cc_header, subject = excluded.subject, snippet = excluded.snippet,
+           received_at = excluded.received_at, unread = excluded.unread, starred = excluded.starred,
+           -- Once a sync lists it, a search match is an ordinary message; a later search does not change that back.
+           search_only = min(email_messages.search_only, excluded.search_only),
+           -- A thread that got a newer message (OpenInbox) has a stale cached body: drop it so it is read again.
+           body_html = CASE WHEN excluded.received_at > email_messages.received_at THEN NULL ELSE email_messages.body_html END,
+           body_text = CASE WHEN excluded.received_at > email_messages.received_at THEN NULL ELSE email_messages.body_text END,
+           attachment_count = CASE WHEN excluded.received_at > email_messages.received_at THEN NULL ELSE email_messages.attachment_count END",
+        named_params! {":a": account, ":id": m.id, ":thread": m.thread_id, ":from": m.from, ":to": m.to, ":cc": m.cc,
+        ":subject": m.subject, ":snippet": m.snippet, ":date": m.date, ":unread": m.unread, ":starred": m.starred, ":found": found},
+    )?;
+    set_labels(db, account, &m.id, &m.label_ids)
+}
+
+/// The provider's search matches: stored so they can be opened and acted on, without joining any list.
+pub fn add_found(db: &mut Connection, account: &str, found: &[MessageRecord]) -> rusqlite::Result<()> {
+    let tx = db.transaction()?;
+    for m in found {
+        upsert(&tx, account, m, true)?;
+    }
     tx.commit()
 }
 
@@ -139,7 +154,7 @@ pub fn query_messages(db: &Connection, q: &MessageQuery) -> rusqlite::Result<Vec
         "SELECT m.* FROM email_messages m
          JOIN message_folder_memberships f ON f.account_id = m.account_id AND f.provider_message_id = m.provider_message_id
          WHERE (:account IS NULL OR m.account_id = :account) AND f.provider_folder_id = :label
-           AND (:unread = 0 OR m.unread = 1) AND (:starred = 0 OR m.starred = 1)
+           AND (:unread = 0 OR m.unread = 1) AND (:starred = 0 OR m.starred = 1) AND m.search_only = 0
            -- Same rule as visible_in(): Trash and Spam hide a message from every other label.
            AND (f.provider_folder_id IN ('TRASH', 'SPAM') OR NOT EXISTS (
              SELECT 1 FROM message_folder_memberships h
@@ -206,13 +221,55 @@ pub fn get_message(db: &Connection, account: &str, id: &str) -> rusqlite::Result
     }))
 }
 
+pub const SEARCH_LIMIT: usize = 200;
+
+/// Saved mail holding every word of `query` in its people, subject, preview or text, newest first, Trash and Spam left
+/// out. Filtered in Rust, so letter case also folds outside ASCII.
+/// ponytail: reads every saved row per search; an FTS5 index if the cache ever grows large enough to feel it.
+pub fn search_saved(db: &Connection, query: &str) -> rusqlite::Result<Vec<MessageSummary>> {
+    let words: Vec<String> = query.split_whitespace().map(str::to_lowercase).collect();
+    if words.is_empty() {
+        return Ok(Vec::new());
+    }
+    let mut statement = db.prepare(
+        "SELECT m.* FROM email_messages m
+         WHERE NOT EXISTS (
+           SELECT 1 FROM message_folder_memberships h
+           WHERE h.account_id = m.account_id AND h.provider_message_id = m.provider_message_id AND h.provider_folder_id IN ('TRASH', 'SPAM'))
+         ORDER BY m.received_at DESC, m.account_id, m.provider_message_id",
+    )?;
+    let mut rows = statement.query([])?;
+    let mut hits = Vec::new();
+    while hits.len() < SEARCH_LIMIT
+        && let Some(r) = rows.next()?
+    {
+        let m = summary(r)?;
+        let text: Option<String> = r.get("body_text")?;
+        let all = [&m.from, &m.to, &m.cc, &m.subject, &m.snippet, text.as_ref().unwrap_or(&String::new())]
+            .map(String::as_str)
+            .join("\n")
+            .to_lowercase();
+        if words.iter().all(|w| all.contains(w)) {
+            hits.push(m);
+        }
+    }
+    Ok(hits)
+}
+
+/// Forgets every saved message and sync position. Accounts, drafts, outbox and preferences are not touched.
+pub fn clear_cache(db: &mut Connection) -> rusqlite::Result<()> {
+    let tx = db.transaction()?;
+    tx.execute_batch("DELETE FROM email_messages; DELETE FROM email_folders; DELETE FROM sync_states;")?;
+    tx.commit()
+}
+
 /// Unread messages in each account's Inbox (same Trash/Spam rule as the lists).
 pub fn unread_counts(db: &Connection) -> rusqlite::Result<Vec<UnreadCount>> {
     db.prepare(
         "SELECT m.account_id, count(*) FROM email_messages m
          JOIN message_folder_memberships f
            ON f.account_id = m.account_id AND f.provider_message_id = m.provider_message_id AND f.provider_folder_id = 'INBOX'
-         WHERE m.unread = 1 AND NOT EXISTS (
+         WHERE m.unread = 1 AND m.search_only = 0 AND NOT EXISTS (
            SELECT 1 FROM message_folder_memberships h
            WHERE h.account_id = m.account_id AND h.provider_message_id = m.provider_message_id AND h.provider_folder_id IN ('TRASH', 'SPAM'))
          GROUP BY m.account_id",

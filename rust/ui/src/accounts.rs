@@ -42,6 +42,29 @@ struct Id {
     account_id: String,
 }
 
+fn ask_rebuild(state: State) {
+    let then = Callback::new(move |()| {
+        spawn_local(async move {
+            match invoke::<()>("rebuild_cache", ()).await {
+                Ok(()) => state.toast("Saved mail is downloading again"),
+                Err(e) => state.toast(e),
+            }
+            state.close();
+            state.end_search();
+            state.messages.set(None);
+            state.reload();
+            state.sync();
+        })
+    });
+    state.question.set(Some(Question {
+        title: "Rebuild the mail cache?".into(),
+        text: "Harbor Mail deletes the mail saved on this Mac and downloads it again. Accounts, drafts and settings stay. Mail on the server is not changed."
+            .into(),
+        yes: "Rebuild",
+        then,
+    }));
+}
+
 fn ask_disconnect(state: State, account: AccountSummary) {
     let kept = match account.provider {
         ProviderType::Gmail => {
@@ -150,6 +173,7 @@ pub fn Accounts(state: State) -> impl IntoView {
             <div style:display="flex" style:gap="8px" style:flex-wrap="wrap">
                 <button type="button" class="primary" on:click=move |_| gmail()>"Connect Gmail"</button>
                 <button type="button" class="secondary" on:click=move |_| form.update(|f| *f = !*f)>"Add OpenInbox account"</button>
+                <button type="button" class="secondary" on:click=move |_| ask_rebuild(state)>"Rebuild mail cache"</button>
             </div>
             {move || form.get().then(|| view! {
                 <form on:submit=openinbox class="pad" style:padding="0">

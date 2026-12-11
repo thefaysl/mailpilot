@@ -75,6 +75,35 @@ pub enum Sheet {
     Shortcuts,
 }
 
+#[derive(Serialize)]
+struct Words {
+    query: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AccountWords {
+    account_id: String,
+    query: String,
+    page: Option<String>,
+}
+
+/// One answer to a search: the saved mail (no account) or a page of an account's own.
+type Answer = Result<(Vec<MessageSummary>, Option<String>), Failure>;
+
+/// A search of all mail, while it is shown. The results are in `messages`.
+#[derive(Clone, PartialEq)]
+pub struct Search {
+    /// The words searched, which may no longer be what the field holds.
+    pub query: String,
+    /// Accounts with an older page, and what asks for it.
+    pub more: Vec<(String, String)>,
+    /// Answers still to come: the saved mail and each account.
+    pub pending: usize,
+    /// Accounts whose server was not searched, and why.
+    pub failed: Vec<(String, Failure)>,
+}
+
 pub type Key = (String, String);
 
 #[derive(Clone, Copy)]
@@ -108,7 +137,11 @@ pub struct State {
     pub collapsed: RwSignal<bool>,
     /// Account colours depend on it: the close one is left out.
     pub accent: RwSignal<String>,
+    pub search: RwSignal<Option<Search>>,
     selection: StoredValue<u32>,
+    searches: StoredValue<u32>,
+    /// A sync was asked for while one ran.
+    sync_again: StoredValue<bool>,
     loads: StoredValue<u32>,
     toast_ids: StoredValue<u32>,
 }
@@ -155,7 +188,10 @@ impl State {
             palette: RwSignal::new(false),
             collapsed: RwSignal::new(false),
             accent: RwSignal::new(crate::appearance::choice("accent").unwrap_or_else(|| "harbor".into())),
+            search: RwSignal::new(None),
             selection: StoredValue::new(0),
+            searches: StoredValue::new(0),
+            sync_again: StoredValue::new(false),
             loads: StoredValue::new(0),
             toast_ids: StoredValue::new(0),
         }
@@ -241,9 +277,110 @@ impl State {
     }
 
     pub fn show(self, view: View) {
-        if self.view.get_untracked() != view {
+        let searching = self.search.get_untracked().is_some();
+        if searching {
+            self.search.set(None);
+            self.query.set(String::new());
+        }
+        if searching || self.view.get_untracked() != view {
             self.messages.set(None);
             self.view.set(view);
+        }
+    }
+
+    /// Searches all mail for what is in the filter field: the saved mail and each account's own server, each answer
+    /// shown as it comes. Only the latest search may fill the list.
+    pub fn search_all(self) {
+        let query = self.query.get_untracked().trim().to_string();
+        if query.is_empty() {
+            return;
+        }
+        let mine = self.searches.get_value() + 1;
+        self.searches.set_value(mine);
+        // A list load still on its way must not replace the results.
+        self.loads.set_value(self.loads.get_value() + 1);
+        let (usable, expired): (Vec<_>, Vec<_>) = self
+            .accounts
+            .get_untracked()
+            .unwrap_or_default()
+            .into_iter()
+            .partition(|a| a.status == AccountStatus::Connected);
+        self.messages.set(None);
+        self.search.set(Some(Search {
+            query: query.clone(),
+            more: Vec::new(),
+            pending: usable.len() + 1,
+            failed: expired.into_iter().map(|a| (a.id, Failure::AuthExpired)).collect(),
+        }));
+        let saved = query.clone();
+        spawn_local(async move {
+            let found = invoke::<Vec<MessageSummary>>("search_saved", Words { query: saved }).await;
+            self.found(mine, None, found.map(|m| (m, None)).map_err(|_| Failure::Error));
+        });
+        for account in usable {
+            self.ask_account(mine, account.id, query.clone(), None);
+        }
+    }
+
+    fn ask_account(self, mine: u32, account_id: String, query: String, page: Option<String>) {
+        let args = AccountWords {
+            account_id: account_id.clone(),
+            query,
+            page,
+        };
+        spawn_local(async move {
+            let found = invoke::<SearchResult>("search_account", args).await.unwrap_or(Err(Failure::Error));
+            self.found(mine, Some(account_id), found.map(|p| (p.messages, p.next)));
+        });
+    }
+
+    /// The next, older page from every account that has one.
+    pub fn search_more(self) {
+        let Some(search) = self.search.get_untracked() else {
+            return;
+        };
+        let mine = self.searches.get_value();
+        self.search.update(|s| {
+            if let Some(s) = s {
+                s.pending = s.more.len();
+                s.more.clear();
+            }
+        });
+        for (account, page) in search.more {
+            self.ask_account(mine, account, search.query.clone(), Some(page));
+        }
+    }
+
+    fn found(self, mine: u32, account: Option<String>, result: Answer) {
+        if self.searches.get_value() != mine || self.search.get_untracked().is_none() {
+            return;
+        }
+        self.search.update(|s| {
+            if let Some(s) = s {
+                s.pending = s.pending.saturating_sub(1);
+                match (&result, account) {
+                    (Err(failure), Some(account)) => s.failed.push((account, *failure)),
+                    (Ok((_, Some(next))), Some(account)) => s.more.push((account, next.clone())),
+                    _ => {}
+                }
+            }
+        });
+        let mut list = self.messages.get_untracked().unwrap_or_default();
+        for m in result.map(|(messages, _)| messages).unwrap_or_default() {
+            if !list.iter().any(|x| x.account_id == m.account_id && x.id == m.id) {
+                list.push(m);
+            }
+        }
+        list.sort_by_key(|m| std::cmp::Reverse(m.date));
+        self.messages.set(Some(list));
+    }
+
+    pub fn end_search(self) {
+        if self.search.get_untracked().is_some() {
+            self.search.set(None);
+            self.query.set(String::new());
+            self.messages.set(None);
+            self.reload();
         }
     }
 
@@ -251,6 +388,8 @@ impl State {
     pub fn reload(self) {
         let mine = self.loads.get_value() + 1;
         self.loads.set_value(mine);
+        // Search results stay as they are; only the counts follow.
+        let searching = self.search.get_untracked().is_some();
         let view = self.view.get_untracked();
         let filter = self.filter.get_untracked();
         let query = MessageQuery {
@@ -268,9 +407,11 @@ impl State {
             if self.loads.get_value() != mine {
                 return;
             }
-            self.labels.set(labels);
-            self.list_error.set(list.is_err());
-            self.messages.set(Some(list.unwrap_or_default()));
+            if !searching {
+                self.labels.set(labels);
+                self.list_error.set(list.is_err());
+                self.messages.set(Some(list.unwrap_or_default()));
+            }
             // Browser builds only: `?open=first` opens a message, so screenshots show the reader.
             #[cfg(feature = "mock")]
             if crate::mock::param("open").as_deref() == Some("first") && self.selected.get_untracked().is_none() {
@@ -307,6 +448,7 @@ impl State {
 
     pub fn sync(self) {
         if self.syncing.get_untracked() {
+            self.sync_again.set_value(true);
             return;
         }
         self.syncing.set(true);
@@ -317,6 +459,10 @@ impl State {
             }
             self.syncing.set(false);
             self.reload();
+            if self.sync_again.get_value() {
+                self.sync_again.set_value(false);
+                self.sync();
+            }
         })
     }
 
@@ -384,6 +530,17 @@ impl State {
                     o.labels = state.labels.clone();
                 }
             });
+            if self.search.get_untracked().is_some() {
+                self.messages.update(|list| {
+                    if let Some(list) = list {
+                        if state.labels.iter().any(|l| l == "TRASH") {
+                            list.retain(|m| !(m.account_id == key.0 && m.id == key.1));
+                        } else if let Some(m) = list.iter_mut().find(|m| m.account_id == key.0 && m.id == key.1) {
+                            *m = state.message.clone();
+                        }
+                    }
+                });
+            }
             self.reload();
         }
         result
@@ -418,7 +575,16 @@ impl State {
                         self.reload();
                     }
                 }
-                Ok(state) if !visible_in(&state.labels, &self.view.get_untracked().label) => self.close(),
+                // In search results only Trash takes a message away; in a folder, leaving the folder does.
+                Ok(state)
+                    if if self.search.get_untracked().is_some() {
+                        state.labels.iter().any(|l| l == "TRASH")
+                    } else {
+                        !visible_in(&state.labels, &self.view.get_untracked().label)
+                    } =>
+                {
+                    self.close()
+                }
                 Ok(_) => {}
             }
         })

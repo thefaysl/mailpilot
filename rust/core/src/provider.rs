@@ -165,9 +165,20 @@ impl From<StoreError> for ProviderError {
     }
 }
 
+/// One page of a provider's search.
+#[derive(Debug, Default)]
+pub struct Found {
+    pub records: Vec<MessageRecord>,
+    /// Asks for the following, older page. `None`: there is no more, or the provider cannot page.
+    pub next: Option<String>,
+}
+
 pub trait MailSession: Send + Sync {
     fn sync(&self, store: &mut dyn SyncStore) -> impl Future<Output = Result<SyncResult, ProviderError>> + Send;
     fn body(&self, id: &str) -> impl Future<Output = Result<Body, ProviderError>> + Send;
+    /// The provider's own search over all its mail (bodies included), newest first, Spam and Trash left out. Reads
+    /// only. `NotFound` means this server cannot search.
+    fn search(&self, query: &str, page: Option<&str>, limit: usize) -> impl Future<Output = Result<Found, ProviderError>> + Send;
     /// Changes the item at the provider; resolves with its labels as the provider reports them afterwards.
     fn act(&self, id: &str, action: Action) -> impl Future<Output = Result<Vec<String>, ProviderError>> + Send;
     /// Downloads one attachment of an item, on demand.
